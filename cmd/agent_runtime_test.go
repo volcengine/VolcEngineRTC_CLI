@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -135,5 +136,38 @@ func TestRuntimeStopRequestNeedsOnlyIdentity(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("identity-only StopVoiceChat request rejected: %v", err)
+	}
+}
+
+func TestStartPreviewMasksAPIKeysWithoutChangingRequest(t *testing.T) {
+	marker := rand.Text()
+	raw, err := json.Marshal(map[string]any{
+		"ManagedAgentConfig": map[string]any{
+			"ProviderParams": map[string]string{"AgentId": "agent-1", "ApiKey": marker},
+		},
+		"LLMConfig": map[string]string{"APIKey": marker},
+		"tools":     []map[string]string{{"apiKey": marker}},
+		"id":        int64(9007199254740993),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := openapi.StartVoiceChatRequest{Config: raw}
+	original := string(req.Config)
+	preview := string(previewStartRequest(req).Config)
+	if strings.Contains(preview, marker) || strings.Count(preview, "***") != 3 ||
+		!strings.Contains(preview, "agent-1") || !strings.Contains(preview, "9007199254740993") {
+		t.Fatal("unexpected start preview")
+	}
+	if string(req.Config) != original {
+		t.Fatal("preview modified the original request")
+	}
+}
+
+func TestRuntimeAPIErrorDetails(t *testing.T) {
+	err := mapOpenAPIError(&openapi.APIError{RequestID: "rid", Code: "InvalidParameter", Message: "private"})
+	e, ok := errs.As(err)
+	if !ok || len(e.Details) != 2 || e.Details["request_id"] != "rid" || e.Details["api_code"] != "InvalidParameter" {
+		t.Fatal("missing OpenAPI identifiers")
 	}
 }

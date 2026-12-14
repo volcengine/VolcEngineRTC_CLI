@@ -24,7 +24,8 @@ type StartVoiceChatRequest struct {
 
 // StartVoiceChatResult is the StartVoiceChat Result payload.
 type StartVoiceChatResult struct {
-	TaskID string `json:"TaskId"`
+	RequestID string `json:"RequestId,omitempty"`
+	TaskID    string `json:"TaskId"`
 }
 
 // UpdateVoiceChatRequest preserves the hidden legacy command's full-template

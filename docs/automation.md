@@ -81,7 +81,7 @@ vertc dev
 vertc dev --app-id <app-id> --bot-id <bot-id>
 ```
 
-需要多个智能体时，重复传入 `--bot-id`。唯一的 RTC 应用会自动选择；存在多个 RTC 应用时才要求选择。智能体只要存在就需要用户选择；查询结果为空时才使用内置默认场景。
+需要多个智能体时，重复传入 `--bot-id`。唯一的 RTC 应用会自动选择；存在多个 RTC 应用时才要求选择。默认展示智能体候选，查询结果为空时提示已使用内置场景。脚本可运行 `vertc dev --app-id <app-id> --use-default` 跳过智能体查询。`--use-default` 与 `--bot-id` 互斥。重新导入时，CLI 在 stderr 列出差异项，默认保留本地文件。确认覆盖后可在 `--bot-id` 后追加 `--overwrite-bot`，对本次选择的所有 Bot 生效。
 
 `--app-id` 和 `--bot-id` 都是公开资源 ID。CLI 通过 Signin STS 取得 AppKey，并且不会返回 AppKey。自动化流程不得向用户索取 AppKey，也不得把它写入聊天、命令参数、日志或 `VITE_*` 变量。
 
@@ -233,7 +233,10 @@ vertc dev --app-id <app-id> --bot-id <bot-id>
 
 Repeat `--bot-id` when needed. A unique RTC application is selected
 automatically. Existing agents require user selection; when the successful
-query returns none, the built-in default scene is used. These arguments are public resource IDs; the CLI
+query returns none, the CLI reports that it is using the built-in scene.
+Scripts can skip discovery with `vertc dev --app-id <app-id> --use-default`.
+Reimport lists differing sections on stderr and keeps local files by default. Pass `--overwrite-bot` with explicit `--bot-id` values to replace all selected scenes.
+The flags `--use-default` and `--bot-id` are mutually exclusive. The CLI
 retrieves AppKey with Signin STS and never returns it. Automation must never ask
 the user for AppKey or place it in chat, command arguments, logs, or `VITE_*`.
 

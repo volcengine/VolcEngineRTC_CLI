@@ -13,7 +13,7 @@ preflight="$repo_root/scripts/preflight-public-release.sh"
 }
 
 source_version="$(git -C "$repo_root" show HEAD:skills/byted-interactai-guide/SKILL.md | \
-  awk '$1 == "version:" { print $2; exit }')"
+  awk '$1 == "version:" && !found { print $2; found = 1 }')"
 source_version="${source_version#\"}"
 source_version="${source_version%\"}"
 source_version="${source_version#\'}"

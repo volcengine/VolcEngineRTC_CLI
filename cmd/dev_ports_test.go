@@ -80,3 +80,28 @@ func TestResolveDevPortsRejectsDuplicateOverrides(t *testing.T) {
 		t.Fatalf("error = %v, want invalid port flags", err)
 	}
 }
+
+func TestAutoPortSkipsListenerOnAnotherLocalAddress(t *testing.T) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, addr := range addrs {
+		ip, _, err := net.ParseCIDR(addr.String())
+		if err != nil || ip.To4() == nil || !ip.IsPrivate() || ip.IsLoopback() {
+			continue
+		}
+		l, err := net.Listen("tcp4", net.JoinHostPort(ip.String(), "0"))
+		if err != nil {
+			continue
+		}
+		defer l.Close()
+		port := l.Addr().(*net.TCPAddr).Port
+		got, err := autoSelectDevPorts(template.Ports{Web: port})
+		if err != nil || got.Web == port || got.Web == 0 {
+			t.Fatalf("selection %v, err %v", got, err)
+		}
+		return
+	}
+	t.Skip("no private IPv4 address")
+}

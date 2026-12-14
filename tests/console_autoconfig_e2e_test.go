@@ -87,6 +87,36 @@ func TestNonInteractiveDevRoutesToAuthWithoutRequestingAppKey(t *testing.T) {
 	}
 }
 
+func TestDevUseDefault(t *testing.T) {
+	dir := t.TempDir()
+	if r := run(t, dir, nil, "init", ".", "--scene", "voice-agent", "--platform", "web", "--name", "va"); r.code != 0 {
+		t.Fatal(r.stderr)
+	}
+	path := filepath.Join(dir, "vertc.config.yaml")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, dir, nil, "dev", "--use-default", "--bot-id", "one")
+	if r.code == 0 || !strings.Contains(r.stdout, "vertc.cli.invalid_flag") {
+		t.Fatalf("expected conflicting flags: %s %s", r.stdout, r.stderr)
+	}
+	r = run(t, dir, nil, "dev", "--overwrite-bot")
+	if r.code == 0 || !strings.Contains(r.stdout, "vertc.cli.invalid_flag") {
+		t.Fatalf("overwrite requires an explicit bot: %s", r.stdout)
+	}
+	r = run(t, dir, nil, "dev", "--use-default", "--dry-run")
+	if r.code != 0 || !strings.Contains(r.stdout, "server/scenes/default.json") || strings.Contains(r.stdout, "AibotxQuery") {
+		t.Fatalf("unexpected default scene preview: %s %s", r.stdout, r.stderr)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+		t.Fatalf("dry-run changed project config: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".env.local")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run wrote credentials: %v", err)
+	}
+}
+
 func TestDevListResourcesIsNotACommandSurface(t *testing.T) {
 	dir := t.TempDir()
 	if r := run(t, dir, nil, "init", ".", "--scene", "voice-agent", "--platform", "web", "--name", "va"); r.code != 0 {

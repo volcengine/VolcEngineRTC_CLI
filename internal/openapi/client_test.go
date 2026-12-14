@@ -83,6 +83,9 @@ func TestClientCallSuccess(t *testing.T) {
 		t.Fatalf("StartVoiceChat: %v", err)
 	}
 	// TaskId is client-supplied and echoed back (server does not return it).
+	if res.RequestID != "rid" {
+		t.Fatalf("RequestId = %q", res.RequestID)
+	}
 	if res.TaskID != "task" {
 		t.Fatalf("TaskId = %q, want the client-supplied \"task\"", res.TaskID)
 	}

@@ -45,11 +45,12 @@ type RTC struct {
 // server-owned StartVoiceChat configuration. OpenAPI credentials
 // never live here; quick-start requests stay inside the CLI auth boundary.
 type Agent struct {
-	UserID       string `yaml:"user_id"`        // AI's id (AgentConfig.UserId)
-	TargetUserID string `yaml:"target_user_id"` // the real user (== rtc.user_id)
-	TaskID       string `yaml:"task_id,omitempty"`
-	ConfigFile   string `yaml:"config_file"`             // server-owned AI configuration
-	ConfigSource string `yaml:"config_source,omitempty"` // template-default or console-bot after first dev setup
+	UserID       string            `yaml:"user_id"`        // AI's id (AgentConfig.UserId)
+	TargetUserID string            `yaml:"target_user_id"` // the real user (== rtc.user_id)
+	TaskID       string            `yaml:"task_id,omitempty"`
+	ImportHashes map[string]string `yaml:"import_hashes,omitempty"`
+	ConfigFile   string            `yaml:"config_file"`             // server-owned AI configuration
+	ConfigSource string            `yaml:"config_source,omitempty"` // template-default or console-bot after first dev setup
 }
 
 const (

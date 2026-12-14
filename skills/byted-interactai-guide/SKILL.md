@@ -1,27 +1,27 @@
 ---
 name: byted-interactai-guide
-description: 解释火山 AI 音视频互动的产品能力、适用边界与最新官方文档；生成或修改 VoiceChat/Aibot 配置；并帮助用户搭建、运行和分阶段排查最小 InteractAI VoiceChat Web Demo。
+description: 用 veRTC CLI 搭建、运行和排查 InteractAI VoiceChat Web Demo，支持实时语音对话、语音转写和语音驱动的应用交互，可按需接入火山方舟 Managed Agent 执行异步任务。解释火山 AI 音视频互动能力，查询官方文档，生成或修改 VoiceChat/Aibot 配置。
 version: "0.0.8"
 ---
 
-# InteractAI Guide — 能力、配置、接入与排障薄路由
+# InteractAI Guide
 
-这是对外 Skill 入口，负责识别用户意图和运行阶段，再加载 `references/` 中对应的专题知识。
-API 字段、配置细节、错误码和完整排障步骤均放在 references 中。
+## 意图与接入选择
 
-## 触发条件
+先区分咨询、排障和实际接入。咨询按主题查文档，排障按已有证据定位，均保留现有资源。
+实际接入时，根据用户希望何时看到什么结果选择流程。提到智能体、语音输入或交付物本身不足以决定接入方式。
 
-- 「搭一个能对话的语音智能体 / 语音 Demo」「跑通火山 RTC 语音对话」等接入诉求。
-- 询问产品支持情况、能力清单、某项能力的工作方式或适用边界。
-- 询问当前支持模型、接口版本、计费、公测状态或近期新增能力，需要核对最新官方文档。
-- 用自然语言生成、修改或校验 StartVoiceChat / AibotCreate / AibotUpdate 配置。
-- 运行中出现「AI 没回答」「Agent 没进房」「能进房但没声音」「没有字幕」等故障。
-- 需要解释某个 RTC / VoiceChat 错误码。
+- **实时交互**。对话、字幕、音色和数字人走 veRTC 流程。实时转写可用字幕，编辑、保存等操作由应用实现。保留已有任务设置，跳过方舟托管资源检查。
+- **异步任务**。用户需要后台执行并交付结果时，先确认是否同意接入托管方案。
+- **两者结合**。保留实时交互，按约定触发后台任务，异步部分沿用相同的确认流程。
+
+交付方式有歧义时，结合当前业务说明实时反馈与后台交付的区别，告诉用户两者可以组合，等待选择。沿用已明确的需求。
+首次介绍后台方案时，明确告诉用户 **火山方舟 Managed Agent 是独立于 veRTC 的产品，使用此方案需要额外接入**。用户选择异步交付本身不代表同意接入方舟。
+
+用户明确要求使用该产品，或选择了已说明该依赖的方案后，读取 `references/managed-agent.md`，核对交付要求与触发条件，再查询和推荐助手。澄清期间禁止检查方舟登录态、查询资源或推荐具体助手。
+用户拒绝接入时，说明实时流程能覆盖的需求和剩余缺口。关闭托管任务时切回普通场景或关闭任务开关，保留云资源。
 
 ## 工作模式与 CLI 可用性
-
-先区分用户需要的是咨询还是实际执行，因为本 Skill 的知识内容可以独立使用，只有自动化操作
-依赖 CLI：
 
 - **咨询模式**：文档/API 查询、概念解释、接入方案，以及基于用户提供的日志和现象进行
   人工排障。直接回答并按需读取 `references/`；不要仅因未安装 CLI 而要求用户安装。
@@ -47,6 +47,10 @@ export、持久化或写入配置。这是内部调用元数据：不要在面�
 
 ## 最短可运行路径（公开命令）
 
+创建实时对话助手时，若使用范围不明确，先确认用户想配置当前 Demo 的本地场景，还是创建可复用的云端 Bot。
+本地场景在 `server/scenes/` 配置。云端 Bot 在[控制台](https://console.volcengine.com/conversational-ai/agentManage)
+创建，随后用 `vertc dev --reconfigure` 选择并导入。导入是本地快照，两边的修改不会自动同步。
+
 ```bash
 vertc init --scene voice-agent --platform web --name my-agent
 cd my-agent
@@ -65,14 +69,18 @@ vertc dev
   用户回传授权码后，第二轮将该码经 stdin 传给 `vertc auth login --resume`。收到授权码时
   **不得**重新运行 `--browser=manual` 或 `--start`，否则会生成不同 state，旧授权码必然
   失败。仅在用户选择 `--store=keyring` 后访问系统凭据存储。
-- `vertc dev`：缺少 RTC 配置时，唯一 App 自动选择；存在 Bot 时要求用户选择并写入场景
-  JSON，确认零 Bot 时使用内置默认 Scene，随后一次启动 Web 与 Server。非 TTY 若收到
-  `vertc.dev.selection_required`，只从 `error.details` 读取公开候选，再用 `--app-id` 或
-  可重复的 `--bot-id` 重试。Bot 候选超过结构化提问工具的选项上限时，不要截断或分页
+- `vertc dev`：首次配置时自动选中唯一可用的 App。查到 Bot 时展示列表，用户可选择一个或多个。
+  查询成功且列表为空时，使用内置默认场景并向用户说明场景来源。
+  查询失败时按实际错误排查。脚本明确指定内置场景时，可用 `vertc dev --use-default` 跳过 Bot 查询。
+  重新导入时向用户说明差异项和保留结果。用户确认覆盖后，才对指定的 `--bot-id` 加 `--overwrite-bot`。
+  用户想新建或切换 Bot 时，提供智能体管理控制台链接，说明已导入的场景可在页面切换。
+  非 TTY 收到 `vertc.dev.selection_required` 时，保留已选参数，从 `error.details` 中选择公开 ID，
+  用 `--app-id` 或可重复的 `--bot-id` 重试。Bot 候选超过提问工具的选项上限时，不要截断或分页
   展示；告知候选总数并提供 `https://console.volcengine.com/conversational-ai/agentManage`
   供用户查看，再将用户返回的 Bot 名称或 ID 从 `error.details.bots` 解析为唯一 Bot ID；
   名称不唯一时只展示同名候选。需要重新选择时使用 `--reconfigure`。
-  启动后在页面点击 **Start** 进房对话。若 `dev` 未发现可用 RTC 应用，直接让用户打开
+  导入 Bot 后，试聊前按 `references/voice-agent-runtime.md` 的模型下线检查核对每个导入场景。
+  启动后确认页面可用，点击 **通话** 进房。遇到端口占用，使用 `vertc dev --auto-port`，仍失败时按空闲端口指定 `--web-port` 和 `--server-port`。若 `dev` 未发现可用 RTC 应用，直接让用户打开
   `https://console.volcengine.com/rtc?from=doc` 完成实名认证并开通 RTC 服务。
 - 失败先跑 `vertc doctor`（只读定位），再按下方路由表处理。
 
@@ -80,6 +88,7 @@ vertc dev
 
 | 用户意图 / 症状 | 运行阶段 | 路由 |
 |------------------|----------|------|
+| 托管任务未触发、进度或交付物异常 | 任务排障 | `references/managed-agent.md` 的任务排查 |
 | 产品能力概览 / 是否支持 / 最新能力 | 咨询 | `references/capabilities.md`（快变事实查当前官方文档） |
 | RTC 文档搜索 / 精确正文核验 | 咨询 | `references/topic-doc-catalog.md` → `documentation-retrieval.md`（精确 list → fetch；无路由再 search） |
 | VoiceChat API 字段 / 调用方式 | 配置 | `references/voicechat-api.md`（官方链接优先）|
@@ -87,7 +96,7 @@ vertc dev
 | 进房失败 / 无媒体 / 有声但播不出 | 进房·采集·发布·播放 | `references/web-sdk-diagnosis.md` |
 | Agent 未进房 / 无字幕 / ASR·LLM·TTS 异常 | StartVoiceChat 之后 | `references/voice-agent-runtime.md` |
 | 单个事件能证明什么 / 当前证据边界 | 快判 | `references/integration-flow.md` |
-| 「AI 没回答」（症状模糊） | 全链路 | `references/integration-flow.md`；不能收敛时再读 `integration-stages.md` |
+| 对话无响应、故障阶段不明 | 全链路 | `references/integration-flow.md`；不能收敛时再读 `integration-stages.md` |
 | CLI 命令自身报错 | — | 读 `error.code` + `vertc doctor` |
 
 用 `vertc skills read byted-interactai-guide/references/integration-flow.md` 可直接读取任一
@@ -95,8 +104,8 @@ reference。
 
 配置请求先读 `voice-agent-config.md`，再加载它指向的 reference。字段范围、枚举以及
 Provider/Model/Resource 兼容性会随产品变化，确定结论前需核对当前产品、接口和 API 版本的
-官方正文。控制台配置验证遵循 `voice-agent-config-validation.md` 中限定的
-`docs search → fetch` 流程：同一分区沿用原 query，证据不足时保留 `unknown`。
+官方正文。控制台配置验证遵循 `voice-agent-config-validation.md` 中的
+检索流程：同一分区沿用原 query，证据不足时保留 `unknown`。
 
 咨询涉及当前 RTC 文档时，先按 `references/documentation-retrieval.md` 使用公开只读
 命令检索并获取原文；不要把搜索摘要当正文，也不要在服务不可用时静默改用过期资料。
@@ -110,15 +119,7 @@ Demo 未实现、本地 reference 未覆盖或无法联网，都不能推导为�
 
 ## 运行阶段识别
 
-端到端链路：鉴权 → Demo 配置 → Web SDK 初始化 → 用户进房 → 麦克风采集与发布 →
-StartVoiceChat → Agent 进房 → Agent 订阅用户音频 → ASR/VAD → LLM → TTS →
-用户订阅并播放 Agent 音频。快判证据见 `references/integration-flow.md`；完整阶段与深挖路由见
-`references/integration-stages.md`。
-
-## 「AI 没回答」不要给泛化清单
-
-先读 `integration-flow.md`，确认上一步成功再前进，命中首个失败/缺证据阶段即停止。只有快判
-无法收敛且用户要求完整定位时，才读取 `integration-stages.md` 和一个相关 domain reference。
+按 `references/integration-flow.md` 核对同一会话的证据。定位到首个失败或缺证据的阶段后，给出下一步动作和验证方法。收到用户识别结果却缺少助手回复，或遇到模型错误时，按 `references/voice-agent-runtime.md` 核对当前场景的模型下线信息。需要跨阶段排查时再读 `references/integration-stages.md` 和对应领域的参考资料。
 
 ## 诊断工具
 
@@ -129,17 +130,14 @@ StartVoiceChat → Agent 进房 → Agent 订阅用户音频 → ASR/VAD → LLM
   `domain`（`web-sdk`/`voice-agent`）、`source` 与 `verified` 可信状态。VoiceChat 运行态与
   OpenAPI 公共码已对官方「事件和错误码」「公共错误码」核验（`verified`）；无逐项公开来源的
   登录凭证与签名排障条目标为 `curated-seed`，会显式提示以官方为准，勿当确定事实。
-- `vertc docs search/fetch/list`：只读查询 RTC 文档，无需项目或登录；先 search 得到精确
-  `results[].id`，再 fetch 原文核验，目录浏览才使用 list。参数模板和停止条件见
+- `vertc docs search/fetch/list`：只读查询 RTC 文档，无需项目或登录；按专题目录用 list 定位，缺少精确匹配时用 search，再用 fetch 核验正文。参数模板和停止条件见
   `references/documentation-retrieval.md`。
 
 ## 安全边界与提醒
 
 - AppKey 等密钥只走环境变量、绝不写入配置或日志；不要在文档/命令中粘贴真实密钥。
 - 遇到 `vertc.dev.selection_required` 或缺少凭证时，**禁止向用户索取、复述或记录
-  AppKey**；只让用户从 `error.details` 选择公开 App/Bot ID。确认没有 Bot 时使用内置
-  默认 Scene，并可引导用户访问 `https://console.volcengine.com/conversational-ai/agentManage` 定制。人工回退仅
-  指向本地编辑器或密钥管理工作流。
+  AppKey**。从 `error.details` 选择公开 App/Bot ID。人工回退使用本地编辑器或密钥管理工具。
 - Voice Agent 错误知识已按火山官方「事件和错误码」「公共错误码」核验为 `verified`；无逐项
   公开来源的登录凭证与签名排障条目标为 `curated-seed`，输出会显式提示以官方为准。
 - 每次读取 `vertc --format json` 的成功或失败输出时都检查顶层 `_notice`。用户询问 Runtime、

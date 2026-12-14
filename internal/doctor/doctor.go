@@ -296,10 +296,16 @@ func scaffoldFilesCheck(dir string, serverManaged bool) Check {
 // serverManagedAgentChecks validate the inputs consumed by the generated
 // companion server rather than the legacy console-template/agent CLI flow.
 func serverManagedAgentChecks(cfg *config.Config, dir string) []Check {
-	return []Check{
-		serverAgentAuthCheck(),
-		serverAgentConfigCheck(cfg, dir),
+	check, managed := checkServerScene(cfg, dir)
+	checks := []Check{serverAgentAuthCheck(), check}
+	if managed {
+		checks = append(checks, Check{
+			ID: "project.agent.dispatch", Level: LevelProject, Title: "Managed agent task dispatch",
+			Status: UNKNOWN, Detail: "local configuration valid; live task dispatch and outputs unverified",
+			Hint: "during a test call, match the trigger to a new Ark session user.message and verify the expected result",
+		})
 	}
+	return checks
 }
 
 func serverAgentAuthCheck() Check {
@@ -329,7 +335,7 @@ func serverAgentAuthCheck() Check {
 	return check
 }
 
-func serverAgentConfigCheck(cfg *config.Config, dir string) Check {
+func checkServerScene(cfg *config.Config, dir string) (Check, bool) {
 	cfgFile := cfg.Agent.ConfigFile
 	if cfgFile == "" {
 		cfgFile = "server/scenes/default.json"
@@ -339,15 +345,23 @@ func serverAgentConfigCheck(cfg *config.Config, dir string) Check {
 	if err != nil {
 		base.Status, base.Detail = FAIL, cfgFile+" not found"
 		base.Hint = "restore the generated server AI configuration"
-		return base
+		return base, false
 	}
-	if err := config.ValidateServerAgentConfigJSON(raw); err != nil {
+	scene, err := config.ParseServerSceneJSON(raw)
+	if err != nil {
 		base.Status, base.Detail = FAIL, cfgFile+": "+err.Error()
 		base.Hint = "fix the server AI configuration before starting the demo"
-		return base
+		return base, false
+	}
+	for _, name := range scene.ManagedAgentEnv {
+		if strings.TrimSpace(os.Getenv(name)) == "" {
+			base.Status, base.Detail = FAIL, cfgFile+": missing "+name
+			base.Hint = "set " + name + " in the server environment or .env.local"
+			return base, false
+		}
 	}
 	base.Status, base.Detail = PASS, cfgFile+" valid"
-	return base
+	return base, len(scene.ManagedAgentEnv) > 0
 }
 
 // agentChecks are the voice-agent (conversational-AI) readiness checks: Signin

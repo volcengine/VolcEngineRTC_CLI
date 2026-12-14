@@ -54,7 +54,7 @@ vertc auth login
 vertc dev
 ```
 
-Open the URL printed in the terminal and click **Start** to join the room and talk. On the first run, `vertc` selects a sole RTC application automatically and prompts when several applications exist. Any available conversational-AI agent requires user selection, even when there is only one; when none exist, `dev` uses the built-in default scene. If setup or runtime fails, run `vertc doctor`; it inspects the problem without changing the project.
+Open the URL printed in the terminal and click **Start** to join the room and talk. On the first run, `vertc` selects a sole RTC application automatically and prompts when several applications exist. Any available conversational-AI agent requires user selection, even when there is only one; when none exist, `dev` tells you it is using the built-in scene. Scripts can run `vertc dev --use-default` to skip agent discovery. Reimport keeps differing local scenes by default. Use `vertc dev --bot-id <id> --overwrite-bot` to replace them. If setup or runtime fails, run `vertc doctor`; it inspects the problem without changing the project.
 
 See [Voice-agent projects](./docs/voice-agent.md#english) for the generated layout, runtime options, and identity management.
 

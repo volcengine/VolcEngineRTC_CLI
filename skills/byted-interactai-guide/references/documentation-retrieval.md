@@ -1,5 +1,7 @@
 # RTC 文档检索与原文核验
 
+**Domain**: product-capability
+
 本 reference 用于需要核对当前 RTC 文档的咨询。命令只读、无需项目配置或登录，不会
 读取或转发 AppKey、Signin 凭据和 `.env.local` 内容。
 

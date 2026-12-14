@@ -4,11 +4,16 @@
 package skillscan_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/volcengine/VolcEngineRTC_CLI/internal/config"
+	"github.com/volcengine/VolcEngineRTC_CLI/internal/errorcodes"
 )
 
 // These tests lock in the byted-interactai-guide Skill architecture invariants from
@@ -21,6 +26,8 @@ import (
 const interactAIGuideSkillDir = "skills/byted-interactai-guide"
 
 var expectedReferenceDomains = map[string]string{
+	"documentation-retrieval.md":       "product-capability",
+	"managed-agent.md":                 "voice-agent",
 	"web-sdk-diagnosis.md":             "web-sdk",
 	"voice-agent-runtime.md":           "voice-agent",
 	"voice-agent-config.md":            "voice-agent",
@@ -134,101 +141,131 @@ func TestSkillRoutesToAllReferences(t *testing.T) {
 	}
 }
 
-func TestVoiceAgentConfigTreatsMutableLimitsAsDynamicFacts(t *testing.T) {
-	validation := readSkillFile(t, filepath.Join("references", "voice-agent-config-validation.md"))
-	for _, marker := range []string{
-		"正文未提及的字段保持 `unknown`", "`valid=null`", "服务端执行响应是最终事实来源",
-		"vertc docs search", "vertc docs fetch", "同轮证据冲突",
-	} {
-		if !strings.Contains(validation, marker) {
-			t.Errorf("voice-agent-config-validation.md missing %q", marker)
+func requireIdentifiers(t *testing.T, body string, identifiers ...string) {
+	t.Helper()
+	for _, id := range identifiers {
+		if !strings.Contains(body, id) {
+			t.Errorf("missing contract identifier %q", id)
 		}
 	}
+}
+
+func TestManagedAgentCommands(t *testing.T) {
+	router := readSkillFile(t, "SKILL.md")
+	if strings.Contains(router, "arkcli ") {
+		t.Error("ArkCLI commands belong in the optional task reference")
+	}
+	ref := readSkillFile(t, "references/managed-agent.md")
+	requireIdentifiers(t, ref, "arkcli auth status", "--networking-type limited",
+		"DispatchToMA", "arkcli agent session events list", "user.message", "maev",
+		"end_turn", "arkcli agent session artifacts list")
+	for _, resource := range []string{"agent", "env"} {
+		prefix := "arkcli agent " + resource
+		requireIdentifiers(t, ref, prefix+" list", prefix+" get", prefix+" create")
+		for _, line := range strings.Split(ref, "\n") {
+			if strings.Contains(line, prefix+" create ") && !strings.Contains(line, "--dry-run") {
+				t.Errorf("%s creation command needs a preview", resource)
+			}
+		}
+	}
+	if regexp.MustCompile(`agent-\d{14}-[A-Za-z0-9]+`).MatchString(router + ref) {
+		t.Fatal("use agent IDs from the selected project")
+	}
+}
+
+func referenceJSON(t *testing.T, name string) map[string]any {
+	t.Helper()
+	ref := readSkillFile(t, filepath.Join("references", name))
+	_, rest, open := strings.Cut(ref, "```json\n")
+	raw, _, closeFence := strings.Cut(rest, "\n```")
+	if !open || !closeFence {
+		t.Fatalf("%s: missing JSON example", name)
+	}
+	var value map[string]any
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return value
+}
+
+func TestManagedAgentExampleMatchesSceneContract(t *testing.T) {
+	core := referenceJSON(t, "voice-agent-config-model.md")
+	managed := referenceJSON(t, "managed-agent.md")
+	params, ok := managed["ProviderParams"].(map[string]any)
+	if _, present := params["ApiKey"]; !ok || present || managed["Enable"] != false {
+		t.Fatal("scene example must start disabled without credentials")
+	}
+	for field, value := range map[string]any{
+		"AgentId": params["AgentId"], "EnvironmentId": params["EnvironmentId"],
+		"FunctionDescription": managed["FunctionDescription"], "ComfortWords": managed["ComfortWords"],
+	} {
+		v, _ := value.(string)
+		if !strings.HasPrefix(v, "<") || !strings.HasSuffix(v, ">") || len(v) <= 2 {
+			t.Errorf("expected placeholder for %s", field)
+		}
+	}
+	cfg, ok := core["Config"].(map[string]any)
+	if !ok {
+		t.Fatal("missing Config object")
+	}
+	ref := readSkillFile(t, "references/managed-agent.md")
+	requireIdentifiers(t, ref, "ProviderParams.ApiKey")
+	env := regexp.MustCompile(`\$\{[A-Z_][A-Z0-9_]*\}`).FindString(ref)
+	if env == "" {
+		t.Fatal("missing credential environment reference")
+	}
+	params["ApiKey"] = env
+	managed["Enable"] = true
+	cfg["ManagedAgentConfig"] = managed
+	raw, err := json.Marshal(map[string]any{"SceneConfig": map[string]any{}, "VoiceChat": core})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene, err := config.ParseServerSceneJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scene.ManagedAgentEnv) != 1 || scene.ManagedAgentEnv[0] != "ARK_API_KEY" {
+		t.Fatalf("expected enabled Managed Agent with ARK_API_KEY, got %v", scene.ManagedAgentEnv)
+	}
+}
+
+func TestVoiceAgentConfigContracts(t *testing.T) {
+	validation := readSkillFile(t, "references/voice-agent-config-validation.md")
+	requireIdentifiers(t, validation, "unknown", "valid=null", "error.details.usage/example")
 	for _, staleRange := range []string{"[-50,100]", "[500,3000)"} {
 		if strings.Contains(validation, staleRange) {
 			t.Errorf("voice-agent-config-validation.md hardcodes mutable range %q", staleRange)
 		}
 	}
+	output := readSkillFile(t, "references/voice-agent-config-output.md")
+	requireIdentifiers(t, output, "StartVoiceChat", "AgentConfig", "Config", "aibot-create",
+		"aibot-update", "BASE_CONFIG_REQUIRED", "changedPaths", "supported-current")
 }
 
-func TestDocumentationRetrievalUsesExactCatalogThenSearchFallback(t *testing.T) {
-	documentation := readSkillFile(t, filepath.Join("references", "documentation-retrieval.md"))
-	validation := readSkillFile(t, filepath.Join("references", "voice-agent-config-validation.md"))
-	catalog := readSkillFile(t, filepath.Join("references", "topic-doc-catalog.md"))
-	for _, command := range []string{"vertc docs search", "vertc docs list", "vertc docs fetch"} {
-		if !strings.Contains(documentation, command) {
-			t.Errorf("documentation-retrieval.md missing %q", command)
+func TestDocumentationRetrievalCommands(t *testing.T) {
+	for _, name := range []string{"documentation-retrieval.md", "voice-agent-config-validation.md"} {
+		ref := readSkillFile(t, filepath.Join("references", name))
+		requireIdentifiers(t, ref, "vertc docs list", "vertc docs search", "vertc docs fetch")
+		if strings.Contains(ref, "vertc docs resolve") {
+			t.Errorf("%s depends on docs resolve", name)
 		}
 	}
-	for _, marker := range []string{"vertc docs list", "vertc docs search", "vertc docs fetch", "query 是一个带引号的位置参数", "error.details.usage/example"} {
-		if !strings.Contains(validation, marker) {
-			t.Errorf("voice-agent-config-validation.md missing %q", marker)
-		}
-	}
-	if strings.Contains(documentation+validation, "vertc docs resolve") {
-		t.Error("documentation workflow must not depend on docs resolve")
-	}
-	for _, marker := range []string{"StartVoiceChat", "配置语音合成 TTS", "网页 URL 的数字", "无需读取两者的接口文档"} {
-		if !strings.Contains(catalog, marker) {
-			t.Errorf("topic-doc-catalog.md missing %q", marker)
-		}
-	}
+	catalog := readSkillFile(t, "references/topic-doc-catalog.md")
+	requireIdentifiers(t, catalog, "StartVoiceChat", "AibotCreate", "AibotUpdate", "TTS")
 }
 
-func TestAibotConfigProjectsFromStartVoiceChat(t *testing.T) {
-	routing := readSkillFile(t, filepath.Join("references", "voice-agent-config.md"))
-	validation := readSkillFile(t, filepath.Join("references", "voice-agent-config-validation.md"))
-	output := readSkillFile(t, filepath.Join("references", "voice-agent-config-output.md"))
-	for _, marker := range []string{
-		"`{AgentConfig,Config}` 核心配置统一以 StartVoiceChat 文档为准",
-		"AibotCreate/AibotUpdate 是输出投影目标",
-		"先生成并验证同一份 StartVoiceChat 核心",
-	} {
-		if !strings.Contains(routing+validation+output, marker) {
-			t.Errorf("Aibot projection contract missing %q", marker)
-		}
-	}
-}
-
-func TestInteractAICapabilityFreshnessPolicy(t *testing.T) {
-	skill := readSkillFile(t, "SKILL.md")
-	capabilities := readSkillFile(t, filepath.Join("references", "capabilities.md"))
-
-	for _, marker := range []string{
-		"当前 Demo/CLI 未覆盖",
-		"尚未核验",
-		"确定性“不支持”",
-		"references/capabilities.md",
-	} {
-		if !strings.Contains(skill, marker) {
-			t.Errorf("SKILL.md missing capability answer boundary %q", marker)
-		}
-	}
-	for _, marker := range []string{
-		"**verified_at**: 2026-08-03",
-		"何时必须读取当前官方文档",
-		"精确 API 字段",
-		"计费、Token 折算、配额",
-		"Demo 没实现",
-		"无法确认时",
-	} {
-		if !strings.Contains(capabilities, marker) {
-			t.Errorf("capabilities.md missing freshness or evidence rule %q", marker)
-		}
+func TestCapabilityMapVerificationDate(t *testing.T) {
+	body := readSkillFile(t, "references/capabilities.md")
+	_, rest, found := strings.Cut(body, "**verified_at**:")
+	date, _, _ := strings.Cut(rest, "\n")
+	if _, err := time.Parse(time.DateOnly, strings.TrimSpace(date)); !found || err != nil {
+		t.Errorf("invalid verified_at date %q", date)
 	}
 }
 
 func TestCapabilityMapCoversEveryDeveloperGuideLeaf(t *testing.T) {
 	body := readSkillFile(t, filepath.Join("references", "capabilities.md"))
-	for _, marker := range []string{
-		"75 个树节点、62 篇正文",
-		"开发指南 27 篇叶子文档",
-		"以上 A–F 共 27 个叶子专题",
-	} {
-		if !strings.Contains(body, marker) {
-			t.Errorf("capabilities.md missing source coverage marker %q", marker)
-		}
-	}
 
 	// Document IDs are stable source identities. This list mirrors every leaf
 	// under the official AI audio/video interaction developer-guide branch as
@@ -239,6 +276,7 @@ func TestCapabilityMapCoversEveryDeveloperGuideLeaf(t *testing.T) {
 		"1544164", "1806620", "2122016", "2139328", "1350596", "2129096",
 		"2386107", "1449206", "1408245", "1554654", "1856160", "1856161",
 		"1557771", "1415216", "1798101",
+		"1804905", "1804906", "1804908", "1804907",
 	} {
 		link := "volcengine.com/docs/6348/" + documentID
 		if !strings.Contains(body, link) {
@@ -247,120 +285,39 @@ func TestCapabilityMapCoversEveryDeveloperGuideLeaf(t *testing.T) {
 	}
 }
 
-func TestCapabilityMapRetainsRepresentativeSemantics(t *testing.T) {
-	body := readSkillFile(t, filepath.Join("references", "capabilities.md"))
-	for _, marker := range []string{
-		"实时视频由 RTC 上传",
-		"完整连续视频",
-		"短期记忆",
-		"预注册或通话中自学习",
-		"Function Calling",
-		"MCP Server",
-		"1804905",
-		"1804906",
-		"1804908",
-		"1804907",
-	} {
-		if !strings.Contains(body, marker) {
-			t.Errorf("capabilities.md missing representative capability semantic %q", marker)
-		}
-	}
-}
-
-func TestCapabilityRoutingDoesNotPrivilegeVisualUnderstanding(t *testing.T) {
-	skill := readSkillFile(t, "SKILL.md")
-	for _, forbidden := range []string{
-		"视频/图片理解与扩展能力",
-		"视觉能力：[",
-		"docs/6348/1408245",
-	} {
-		if strings.Contains(skill, forbidden) {
-			t.Errorf("SKILL.md must route capabilities symmetrically, found visual-only entry %q", forbidden)
-		}
-	}
-}
-
 func TestVoiceChatReferencesUseCurrentAPIContract(t *testing.T) {
-	api := readSkillFile(t, filepath.Join("references", "voicechat-api.md"))
-	for _, marker := range []string{
-		"2123348",
-		"2123350",
-		"2123349",
-		"1928198",
-		"由调用方在 `StartVoiceChat` 请求中提供",
-		"`Result=ok`",
-		"HTTP 200 仅表示任务下发成功",
-	} {
-		if !strings.Contains(api, marker) {
-			t.Errorf("voicechat-api.md missing current API contract %q", marker)
-		}
-	}
-
-	for _, name := range []string{"voicechat-api.md", "voice-agent-runtime.md", "integration-flow.md"} {
-		body := readSkillFile(t, filepath.Join("references", name))
-		for _, obsolete := range []string{"返回有效 Task ID", "成功并返回 Task ID", "| 得到 Task ID |", "失败（无 Task ID）"} {
-			if strings.Contains(body, obsolete) {
-				t.Errorf("%s retains obsolete StartVoiceChat contract %q", name, obsolete)
-			}
-		}
-	}
-
-	web := readSkillFile(t, filepath.Join("references", "web-sdk-diagnosis.md"))
+	api := readSkillFile(t, "references/voicechat-api.md")
+	requireIdentifiers(t, api, "2123348", "2123350", "2123349", "1928198", "TaskId", "Result=ok")
+	web := readSkillFile(t, "references/web-sdk-diagnosis.md")
 	if !strings.Contains(web, "docs/6348/106914") || strings.Contains(web, "docs/6348/1544162") {
 		t.Error("web-sdk-diagnosis.md must use a Web SDK authority page, not the AI release notes")
 	}
 }
 
-func TestVoiceChatRuntimeEvidenceMatchesExecutionLayers(t *testing.T) {
-	runtime := readSkillFile(t, filepath.Join("references", "voice-agent-runtime.md"))
-	for _, marker := range []string{
-		"直接 OpenAPI",
-		"CLI/配套 Server",
-		"成功 envelope",
-		"`task_id` 是调用方 `TaskId` 的回显",
-		"未配置或未收到回调",
-		"不能单独判失败",
-		"first_failure=任务初始化",
+func TestVoiceChatRuntimeProtocol(t *testing.T) {
+	runtime := readSkillFile(t, "references/voice-agent-runtime.md")
+	requireIdentifiers(t, runtime, "StartVoiceChat", "task_id", "TaskId", "Result=ok", "taskStart",
+		"ArkV3", "ModelName", "vertc docs list", "vertc docs fetch", "docs/6348/2245718")
+	stages := readSkillFile(t, "references/integration-stages.md")
+	requireIdentifiers(t, stages, "EventType=1", "RunStage=preParamCheck", "RunStage=asr",
+		"RunStage=llm", "RunStage=tts", "asrFinish", "llmOutput")
+	flow := readSkillFile(t, "references/integration-flow.md")
+	for _, id := range []string{
+		"symptom", "domain", "last_success", "first_failure", "evidence", "missing_evidence",
+		"action", "verification", "evidence_status", "data.found", "data.code", "data.domain",
+		"data.verified", errorcodes.VerifiedYes, errorcodes.VerifiedSeed, errorcodes.VerifiedNo, "meaning", "fix",
 	} {
-		if !strings.Contains(runtime, marker) {
-			t.Errorf("voice-agent-runtime.md missing layered or optional evidence contract %q", marker)
-		}
-	}
-
-	integration := readSkillFile(t, filepath.Join("references", "integration-flow.md")) + "\n" +
-		readSkillFile(t, filepath.Join("references", "integration-stages.md")) + "\n" + runtime
-	for _, marker := range []string{
-		"StartVoiceChat 下发 | voice-agent",
-		"Agent 订阅用户音频 | integration",
-		"缺少未配置的 `taskStart` 回调不构成失败",
-		"适配层成功 envelope 且无 typed error",
-		"下发成功后收到异步初始化错误",
-	} {
-		if !strings.Contains(integration, marker) {
-			t.Errorf("integration-flow.md missing layered evidence or domain contract %q", marker)
-		}
-	}
-
-	for _, obsolete := range []string{
-		"收到任务启动证据且 Agent 已进房",
-		"跨域衔接阶段（5→6",
-	} {
-		if strings.Contains(runtime, obsolete) || strings.Contains(integration, obsolete) {
-			t.Errorf("VoiceChat runtime references retain obsolete mandatory evidence/domain wording %q", obsolete)
-		}
+		requireIdentifiers(t, flow, "`"+id+"`")
 	}
 }
 
-func TestVoiceAgentSkillUsesAgentSafeCredentialSetup(t *testing.T) {
+func TestVoiceAgentSetupIdentifiers(t *testing.T) {
 	skill := readSkillFile(t, "SKILL.md")
-	for _, marker := range []string{"vertc.dev.selection_required", "error.details", "--app-id", "--bot-id", "禁止向用户索取", "AppKey", "console.volcengine.com/conversational-ai/agentManage", "未发现可用 RTC 应用", "console.volcengine.com/rtc?from=doc", "完成实名认证并开通 RTC 服务"} {
-		if !strings.Contains(skill, marker) {
-			t.Errorf("SKILL.md missing Agent-safe setup marker %q", marker)
-		}
-	}
-	if strings.Contains(skill, "--app-key") {
-		t.Error("SKILL.md must never recommend passing AppKey in command arguments")
-	}
+	requireIdentifiers(t, skill, "vertc.dev.selection_required", "error.details", "--app-id", "--bot-id",
+		"--use-default", "--overwrite-bot", "--reconfigure",
+		"console.volcengine.com/conversational-ai/agentManage", "console.volcengine.com/rtc?from=doc",
+		"npm install -g @volcengine/rtc-cli", "_notice.update", "_notice.skills",
+		"VERTC_NO_UPDATE_NOTIFIER", "VERTC_NO_SKILLS_NOTIFIER")
 }
 
 func TestAgentFacingDocsNeverRecommendAppKeyArgument(t *testing.T) {
@@ -383,122 +340,15 @@ func TestAgentFacingDocsNeverRecommendAppKeyArgument(t *testing.T) {
 	}
 }
 
-func TestSkillLifecycleNoticePolicy(t *testing.T) {
-	skill := readSkillFile(t, "SKILL.md")
-	for _, marker := range []string{
-		"每次读取 `vertc --format json`",
-		"成功或失败输出",
-		"用户询问 Runtime",
-		"诊断场景忽略这些生命周期 notice",
-		"更新或同步仍需用户明确授权",
-		"_notice.update",
-		"_notice.skills",
-		"冷缓存首次调用可能没有 notice",
-		"不代表已是最新版",
-		"不要为了等待 notice",
-		"继续检查本任务后续每条 `vertc` JSON 输出",
-		"VERTC_NO_UPDATE_NOTIFIER",
-		"VERTC_NO_SKILLS_NOTIFIER",
-	} {
-		if !strings.Contains(skill, marker) {
-			t.Errorf("SKILL.md lifecycle policy missing %q", marker)
-		}
-	}
-	if strings.Contains(skill, "必须向用户简短提示对应命令") {
-		t.Error("SKILL.md must not force lifecycle notices into normal task answers")
-	}
-}
-
-func TestSkillGracefullyHandlesMissingCLI(t *testing.T) {
-	skill := readSkillFile(t, "SKILL.md")
-	for _, marker := range []string{
-		"咨询模式",
-		"执行模式",
-		"vertc version --format json",
-		"仍可继续文档咨询",
-		"不要把 CLI 缺失解释成 RTC",
-		"npm install -g @volcengine/rtc-cli",
-		"需要先征得用户同意",
-	} {
-		if !strings.Contains(skill, marker) {
-			t.Errorf("SKILL.md missing optional-CLI behavior %q", marker)
-		}
-	}
-}
-
-func TestSkillTemplateIncludesOptionalCLIContract(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "skill-template", "skill-template.md"))
+func TestSkillInvocationContract(t *testing.T) {
+	template, err := os.ReadFile(filepath.Join(moduleRoot(t), "skill-template", "skill-template.md"))
 	if err != nil {
-		t.Fatalf("read skill template: %v", err)
+		t.Fatal(err)
 	}
-	template := string(data)
-	for _, marker := range []string{
-		"咨询模式",
-		"执行模式",
-		"vertc version --format json",
-		"不依赖 CLI",
-		"不要把 CLI 缺失解释为 SDK",
-		"未经用户同意，不主动安装 CLI",
-	} {
-		if !strings.Contains(template, marker) {
-			t.Errorf("skill template missing optional-CLI contract %q", marker)
-		}
-	}
-}
-
-func TestSkillUsesProcessScopedInvocationIdentity(t *testing.T) {
-	skill := readSkillFile(t, "SKILL.md")
-	want := "VE_SKILL_ID=<name>/<version> vertc"
-	if !strings.Contains(skill, want) {
-		t.Fatalf("SKILL.md missing process-scoped identity %q", want)
-	}
-	for _, marker := range []string{"frontmatter", "`name`", "`version`", "不得", "export", "持久化", "不允许有 `@`", "不要在面向用户展示"} {
-		if !strings.Contains(skill, marker) {
-			t.Errorf("SKILL.md missing invocation identity rule %q", marker)
-		}
-	}
-	if regexp.MustCompile(`VE_SKILL_ID=byted-[a-z0-9-]+/[0-9]`).MatchString(skill) {
-		t.Fatal("SKILL.md hard-codes a versioned VE_SKILL_ID that will drift during release stamping")
-	}
-}
-
-func TestSkillTemplateIncludesInvocationIdentityContract(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "skill-template", "skill-template.md"))
-	if err != nil {
-		t.Fatalf("read skill template: %v", err)
-	}
-	template := string(data)
-	for _, marker := range []string{
-		"VE_SKILL_ID=<name>/<version> vertc",
-		"frontmatter",
-		"不得 export",
-		"持久化",
-		"不允许有 `@`",
-		"不得在面向用户展示",
-	} {
-		if !strings.Contains(template, marker) {
-			t.Errorf("skill template missing invocation identity contract %q", marker)
-		}
-	}
-}
-
-// TestIntegrationFlowCoversAcceptanceScenarios asserts the integration layer
-// encodes the staged "AI 没回答" convergence and the acceptance scenarios, each
-// mappable to a domain / first-failure stage (spec skill-diagnosis-protocol).
-func TestIntegrationFlowCoversAcceptanceScenarios(t *testing.T) {
-	body := readSkillFile(t, filepath.Join("references", "integration-flow.md")) + "\n" +
-		readSkillFile(t, filepath.Join("references", "integration-stages.md"))
-	markers := []string{
-		"StartVoiceChat",     // staged step 3
-		"Agent 进房",           // staged step 4
-		"ASR/VAD",            // staged step 6
-		"纯 Web SDK 远端音频无法播放", // acceptance scenario
-		"Token 无效导致进房失败",     // acceptance scenario
-		"first_failure",      // unified protocol field
-	}
-	for _, m := range markers {
-		if !strings.Contains(body, m) {
-			t.Errorf("integration-flow.md missing expected marker %q", m)
+	for _, body := range []string{readSkillFile(t, "SKILL.md"), string(template)} {
+		requireIdentifiers(t, body, "vertc version --format json", "VE_SKILL_ID=<name>/<version> vertc")
+		if regexp.MustCompile(`VE_SKILL_ID=byted-[a-z0-9-]+/[0-9]|export\s+VE_SKILL_ID=`).MatchString(body) {
+			t.Error("use a process-scoped VE_SKILL_ID derived from frontmatter")
 		}
 	}
 }

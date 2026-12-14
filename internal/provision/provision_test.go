@@ -44,8 +44,11 @@ func TestWriteBotScenesPreservesDefaultAndWritesEverySelection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	results, err := WriteBotScenes(dir, DefaultConfigFile, testBots(), false)
+	results, err := PlanBotScenes(dir, DefaultConfigFile, testBots())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBotScenes(results); err != nil {
 		t.Fatal(err)
 	}
 	if len(results) != 2 {
@@ -75,7 +78,7 @@ func TestWriteBotScenesPreservesDefaultAndWritesEverySelection(t *testing.T) {
 func TestWriteBotScenesDryRunWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	defaultPath := writeDefaultScene(t, dir)
-	results, err := WriteBotScenes(dir, DefaultConfigFile, testBots(), true)
+	results, err := PlanBotScenes(dir, DefaultConfigFile, testBots())
 	if err != nil || len(results) != 2 {
 		t.Fatalf("dry-run = %+v, %v", results, err)
 	}
@@ -91,7 +94,11 @@ func TestWriteBotScenesKeepsExistingUnselectedBot(t *testing.T) {
 	if err := os.WriteFile(oldPath, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteBotScenes(dir, DefaultConfigFile, testBots()[:1], false); err != nil {
+	scenes, err := PlanBotScenes(dir, DefaultConfigFile, testBots()[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteBotScenes(scenes); err != nil {
 		t.Fatal(err)
 	}
 	if raw, err := os.ReadFile(oldPath); err != nil || string(raw) != "keep" {

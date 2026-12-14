@@ -6,6 +6,7 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -69,9 +70,16 @@ type devConsoleClient interface {
 }
 
 type devSetupOptions struct {
-	AppID       string
-	BotIDs      []string
-	Reconfigure bool
+	AppID        string
+	BotIDs       []string
+	UseDefault   bool
+	OverwriteBot bool
+	Reconfigure  bool
+}
+
+func (options devSetupOptions) refreshCredentials() bool {
+	return options.Reconfigure || strings.TrimSpace(options.AppID) != "" ||
+		strings.TrimSpace(os.Getenv("RTC_APP_ID")) == "" || strings.TrimSpace(os.Getenv("RTC_APP_KEY")) == ""
 }
 
 type devResourceApp struct {
@@ -95,12 +103,10 @@ func noActiveRTCAppHint() string {
 
 func newDevCmd() *cobra.Command {
 	var (
-		reconfigure bool
-		appID       string
-		botIDs      []string
-		webPort     int
-		serverPort  int
-		autoPort    bool
+		options    devSetupOptions
+		webPort    int
+		serverPort int
+		autoPort   bool
 	)
 	cmd := &cobra.Command{
 		Use:   "dev",
@@ -117,7 +123,7 @@ func newDevCmd() *cobra.Command {
 				return err
 			}
 			dir := projectDir(path)
-			if err := validateDevSetupFlags(cfg, botIDs); err != nil {
+			if err := validateDevSetupFlags(cfg, options); err != nil {
 				return err
 			}
 			restoreEnv, err := loadProjectEnv(dir)
@@ -126,7 +132,7 @@ func newDevCmd() *cobra.Command {
 			}
 			defer restoreEnv()
 
-			forceSetup := reconfigure || strings.TrimSpace(appID) != "" || len(botIDs) > 0
+			forceSetup := options.Reconfigure || strings.TrimSpace(options.AppID) != "" || len(options.BotIDs) > 0 || options.UseDefault
 			if forceSetup && strings.TrimSpace(cfg.RTC.AppID) != "${RTC_APP_ID}" {
 				return errs.New("vertc.dev.app_setup_failed", errs.TypePrecondition,
 					"RTC application setup requires rtc.app_id to reference ${RTC_APP_ID}").
@@ -142,8 +148,7 @@ func newDevCmd() *cobra.Command {
 			devSetupRequired := credentialBootstrapRequired || botResolutionRequired
 			if devSetupRequired && !flagDryRun {
 				restoreCredentials, setupErr := bootstrapDevRTCAppCredentialsWithOptions(
-					c.Context(), cfg, dir, c.InOrStdin(), c.ErrOrStderr(),
-					devSetupOptions{AppID: appID, BotIDs: botIDs, Reconfigure: reconfigure},
+					c.Context(), cfg, dir, c.InOrStdin(), c.ErrOrStderr(), options,
 				)
 				if setupErr != nil {
 					return setupErr
@@ -195,15 +200,21 @@ func newDevCmd() *cobra.Command {
 				}
 				if devSetupRequired {
 					bootstrap := map[string]any{
-						"required":       true,
-						"reconfigure":    reconfigure,
-						"list_action":    openapi.DescribeNewRTCAppsAction,
-						"app_key_action": openapi.DescribeAppKeysAction,
-						"version":        openapi.RTCAppManagementVersion,
+						"required":    true,
+						"reconfigure": options.Reconfigure,
+					}
+					if options.refreshCredentials() {
+						bootstrap["list_action"] = openapi.DescribeNewRTCAppsAction
+						bootstrap["app_key_action"] = openapi.DescribeAppKeysAction
+						bootstrap["version"] = openapi.RTCAppManagementVersion
 					}
 					if cfg.Project.Scene == "voice-agent" {
-						bootstrap["bot_list_action"] = openapi.AibotxQueryAction
-						bootstrap["bot_scene_pattern"] = "server/scenes/bot-<id>.json"
+						if options.UseDefault {
+							bootstrap["config_file"] = provision.DefaultConfigFile
+						} else if setupContract.ShouldResolveBotScenes(cfg, options) {
+							bootstrap["bot_list_action"] = openapi.AibotxQueryAction
+							bootstrap["bot_scene_pattern"] = "server/scenes/bot-<id>.json"
+						}
 						bootstrap["default_scene_unchanged"] = true
 					}
 					result["credential_bootstrap"] = bootstrap
@@ -234,6 +245,7 @@ func newDevCmd() *cobra.Command {
 
 			var taskEnv []string
 			if tf.ServerManagedAgent() {
+				out().Progress("%s", devSceneSummary(cfg, dir))
 				taskEnv, err = serverManagedTaskEnv(cfg, dir)
 				if err != nil {
 					return err
@@ -272,23 +284,36 @@ func newDevCmd() *cobra.Command {
 			return out().Data(map[string]any{"dir": dir, "status": "dev exited"})
 		},
 	}
-	cmd.Flags().BoolVar(&reconfigure, "reconfigure", false, "select the RTC application and conversational-AI bot scenes again")
-	cmd.Flags().StringVar(&appID, "app-id", "", "select an RTC application by public AppID")
-	cmd.Flags().StringArrayVar(&botIDs, "bot-id", nil, "select a conversational-AI bot by public ID (repeatable)")
+	cmd.Flags().BoolVar(&options.Reconfigure, "reconfigure", false, "select the RTC application and agent scene again")
+	cmd.Flags().StringVar(&options.AppID, "app-id", "", "select an RTC application by public AppID")
+	cmd.Flags().BoolVar(&options.UseDefault, "use-default", false, "use the built-in voice-agent scene without querying cloud bots")
+	cmd.Flags().BoolVar(&options.OverwriteBot, "overwrite-bot", false, "replace local scenes for explicitly selected --bot-id values")
+	cmd.Flags().StringArrayVar(&options.BotIDs, "bot-id", nil, "select a conversational-AI bot by public ID (repeatable)")
 	cmd.Flags().IntVar(&webPort, "web-port", 0, "override the template web port")
 	cmd.Flags().IntVar(&serverPort, "server-port", 0, "override the template server port")
 	cmd.Flags().BoolVar(&autoPort, "auto-port", false, "replace occupied template ports with available local ports")
 	affordance.Attach(cmd, affordance.Affordance{
-		When:     []string{"Running a scaffold locally; first run selects the RTC application and bot scenes"},
-		Avoid:    []string{"Non-interactive automation while RTC AppID or AppKey is unset"},
+		When:     []string{"Running a scaffold locally with the selected bot or built-in scene"},
+		Avoid:    []string{"Combining --use-default with --bot-id"},
 		Prereq:   []string{"Valid non-credential config and Node toolchain; run auth login before interactive credential discovery"},
-		Examples: []string{meta.BinName + " dev", meta.BinName + " dev --app-id <id> --bot-id <id>", meta.BinName + " dev --web-port 3002 --server-port 3001", meta.BinName + " dev --auto-port", meta.BinName + " dev --reconfigure", meta.BinName + " dev --dry-run"},
+		Examples: []string{meta.BinName + " dev", meta.BinName + " dev --use-default", meta.BinName + " dev --app-id <id> --bot-id <id>", meta.BinName + " dev --web-port 3002 --server-port 3001", meta.BinName + " dev --auto-port", meta.BinName + " dev --reconfigure", meta.BinName + " dev --dry-run"},
 	})
 	return cmd
 }
 
-func validateDevSetupFlags(cfg *config.Config, botIDs []string) error {
-	if cfg != nil && cfg.Project.Scene != "voice-agent" && len(botIDs) > 0 {
+func validateDevSetupFlags(cfg *config.Config, options devSetupOptions) error {
+	if options.OverwriteBot && len(options.BotIDs) == 0 {
+		return errs.New("vertc.cli.invalid_flag", errs.TypeValidation, "--overwrite-bot requires --bot-id").WithParam("--overwrite-bot")
+	}
+	if options.UseDefault && len(options.BotIDs) > 0 {
+		return errs.New("vertc.cli.invalid_flag", errs.TypeValidation,
+			"--use-default and --bot-id are mutually exclusive").WithParam("--use-default")
+	}
+	if cfg != nil && cfg.Project.Scene != "voice-agent" && options.UseDefault {
+		return errs.New("vertc.cli.invalid_flag", errs.TypeValidation,
+			"--use-default is only valid for voice-agent projects").WithParam("--use-default")
+	}
+	if cfg != nil && cfg.Project.Scene != "voice-agent" && len(options.BotIDs) > 0 {
 		return errs.New("vertc.cli.invalid_flag", errs.TypeValidation,
 			"--bot-id is only valid for voice-agent projects").WithParam("--bot-id")
 	}
@@ -339,8 +364,7 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 		return nil, err
 	}
 	selectorReader := bufio.NewReader(input)
-	refreshCredentials := options.Reconfigure || strings.TrimSpace(options.AppID) != "" ||
-		strings.TrimSpace(os.Getenv("RTC_APP_ID")) == "" || strings.TrimSpace(os.Getenv("RTC_APP_KEY")) == ""
+	refreshCredentials := options.refreshCredentials()
 	var selected openapi.RtcApp
 	if refreshCredentials {
 		apps, err := queryDevApps(ctx, client)
@@ -397,11 +421,16 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 				return nil, err
 			}
 		} else {
-			bots, err := queryDevBots(ctx, client)
-			if err != nil {
-				return nil, err
+			var bots []openapi.Bot
+			if !options.UseDefault {
+				bots, err = queryDevBots(ctx, client)
+				if err != nil {
+					return nil, err
+				}
 			}
 			switch {
+			case len(options.BotIDs) > 0:
+				selectedBots, err = selectRTCBotsByID(bots, options.BotIDs, selected.AppID)
 			case len(bots) == 0:
 				newConfigFile = provision.DefaultConfigFile
 				newSource = config.AgentConfigSourceDefault
@@ -409,8 +438,6 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 				if err := validateDevScene(dir, newConfigFile); err != nil {
 					return nil, err
 				}
-			case len(options.BotIDs) > 0:
-				selectedBots, err = selectRTCBotsByID(bots, options.BotIDs, selected.AppID)
 			case interactive:
 				selectedBots, err = selectRTCBotsWithReader(input, selectorReader, prompt, bots)
 			default:
@@ -421,7 +448,7 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 				return nil, err
 			}
 			if len(selectedBots) > 0 {
-				plannedScenes, err = writeDevBotScenes(dir, provision.DefaultConfigFile, selectedBots, true)
+				plannedScenes, err = provision.PlanBotScenes(dir, provision.DefaultConfigFile, selectedBots)
 				if err != nil {
 					return nil, err
 				}
@@ -435,6 +462,12 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 			configChanged = newConfigFile != cfg.Agent.ConfigFile || newSource != cfg.Agent.ConfigSource
 		}
 	}
+
+	imports, err := reviewDevImports(plannedScenes, cfg.Agent.ImportHashes, selectorReader, prompt, interactive, options.OverwriteBot)
+	if err != nil {
+		return nil, err
+	}
+	configChanged = configChanged || imports.changed
 
 	updates := map[string]string{}
 	if refreshCredentials {
@@ -457,7 +490,7 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 	if refreshCredentials {
 		snapshotPaths = append(snapshotPaths, path)
 	}
-	for _, scene := range plannedScenes {
+	for _, scene := range imports.writes {
 		snapshotPaths = append(snapshotPaths, scene.Path)
 	}
 	if configChanged {
@@ -466,6 +499,11 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 	snapshots, err := snapshotDevFiles(snapshotPaths)
 	if err != nil {
 		return nil, err
+	}
+	for _, snapshot := range snapshots {
+		if before, ok := imports.previous[snapshot.path]; ok && before != sceneHash(snapshot.data) {
+			return nil, errs.New("vertc.provision.write_failed", errs.TypePrecondition, "scene %q changed during selection; retry setup", snapshot.path)
+		}
 	}
 	restore, err := applyTemporaryEnv(updates)
 	if err != nil {
@@ -479,9 +517,8 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 			return nil, rollbackDevSetup(err, snapshots)
 		}
 	}
-	if len(selectedBots) > 0 {
-		scenes, sceneErr := writeDevBotScenes(dir, provision.DefaultConfigFile, selectedBots, false)
-		if sceneErr != nil {
+	if scenes := imports.writes; len(scenes) > 0 {
+		if sceneErr := writeDevBotScenes(scenes); sceneErr != nil {
 			restore()
 			return nil, rollbackDevSetup(sceneErr, snapshots)
 		}
@@ -495,16 +532,21 @@ func bootstrapDevRTCAppCredentialsWithOptions(
 		}
 	}
 	if configChanged {
-		oldConfigFile, oldSource := cfg.Agent.ConfigFile, cfg.Agent.ConfigSource
+		oldAgent := cfg.Agent
+		cfg.Agent.ImportHashes = imports.hashes
 		cfg.Agent.ConfigFile, cfg.Agent.ConfigSource = newConfigFile, newSource
 		if err := writeDevConfig(cfg, config.Path(dir)); err != nil {
-			cfg.Agent.ConfigFile, cfg.Agent.ConfigSource = oldConfigFile, oldSource
+			cfg.Agent = oldAgent
 			restore()
 			return nil, rollbackDevSetup(err, snapshots)
 		}
 	}
 	if useDefault {
-		fmt.Fprintf(prompt, "using the built-in default agent experience because no conversational-AI bots were found; create a custom agent at %s\n", conversationalAIConsoleURL)
+		if !options.UseDefault {
+			fmt.Fprint(prompt, "No cloud bots found. ")
+		}
+		fmt.Fprintf(prompt, "Using the built-in scene (%s).\n", provision.DefaultConfigFile)
+		fmt.Fprintf(prompt, "Create or manage bots at %s and run %s dev --reconfigure to select one.\n", conversationalAIConsoleURL, meta.BinName)
 	}
 	if refreshCredentials {
 		name := selected.Name
@@ -566,7 +608,7 @@ func devAppSelectionRequiredError(apps []openapi.RtcApp, message string) *errs.E
 	return errs.New("vertc.dev.selection_required", errs.TypePrecondition, "%s", message).
 		WithParam("--app-id").
 		WithDetails(map[string]any{"apps": candidates}).
-		WithHint("choose an app_id from error.details.apps and retry `%s dev --app-id <id>`; never paste secrets into chat or command arguments", meta.BinName)
+		WithHint("choose an app_id from error.details.apps and retry `%s dev --app-id <id>`. Keep any scene selection flags. Never paste secrets into chat or command arguments", meta.BinName)
 }
 
 func devBotSelectionRequiredError(bots []openapi.Bot, message string, appIDs ...string) *errs.Error {
@@ -581,7 +623,7 @@ func devBotSelectionRequiredError(bots []openapi.Bot, message string, appIDs ...
 	return errs.New("vertc.dev.selection_required", errs.TypePrecondition, "%s", message).
 		WithParam("--bot-id").
 		WithDetails(map[string]any{"bots": candidates}).
-		WithHint("choose a bot_id from error.details.bots and retry `%s`; never paste secrets into chat or command arguments", retry)
+		WithHint("choose a bot_id from error.details.bots and retry `%s`. Create or manage bots at %s. Never paste secrets into chat or command arguments", retry, conversationalAIConsoleURL)
 }
 
 func validateDevScene(dir, configFile string) error {
@@ -685,6 +727,7 @@ func selectRTCBotsWithReader(input io.Reader, reader *bufio.Reader, output io.Wr
 		fmt.Fprint(output, "\x1b[?25h")
 	}()
 
+	fmt.Fprintf(output, "Create or manage bots at %s\r\n", conversationalAIConsoleURL)
 	cursor := 0
 	selected := make(map[int]bool, len(bots))
 	rendered := false
@@ -985,6 +1028,13 @@ func serverManagedTaskEnv(cfg *config.Config, dir string) ([]string, error) {
 		"AGENT_CONFIG_PATH=" + configFile,
 		"VERTC_BUSINESS_ID=" + profile.BusinessID,
 		"VERTC_PROJECT_DIR=" + projectDir,
+	}
+	if len(cfg.Agent.ImportHashes) > 0 {
+		hashes, err := json.Marshal(cfg.Agent.ImportHashes)
+		if err != nil {
+			return nil, errs.Wrap(err, "vertc.cli.internal", "encode scene hashes: %s", err)
+		}
+		taskEnv = append(taskEnv, "VERTC_SCENE_IMPORT_HASHES="+string(hashes))
 	}
 	if userAgent, ok := telemetry.GetInvocationUserAgent(); ok {
 		taskEnv = append(taskEnv, "VERTC_OPENAPI_USER_AGENT="+userAgent)

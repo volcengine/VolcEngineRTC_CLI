@@ -166,6 +166,36 @@ func requireCLIAgentControl(cfg *config.Config, dir string) error {
 		WithHint("run `%s dev`, then start or stop the AI from the web app", meta.BinName)
 }
 
+func previewStartRequest(req openapi.StartVoiceChatRequest) openapi.StartVoiceChatRequest {
+	var cfg any
+	decoder := json.NewDecoder(bytes.NewReader(req.Config))
+	decoder.UseNumber()
+	if err := decoder.Decode(&cfg); err != nil {
+		req.Config = nil
+		return req
+	}
+	maskAPIKeys(cfg)
+	req.Config, _ = json.Marshal(cfg)
+	return req
+}
+
+func maskAPIKeys(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, item := range v {
+			if strings.EqualFold(k, "ApiKey") {
+				v[k] = "***"
+			} else {
+				maskAPIKeys(item)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			maskAPIKeys(item)
+		}
+	}
+}
+
 func newAgentStartCmd() *cobra.Command {
 	var runtimeRequestStdin bool
 	cmd := &cobra.Command{
@@ -190,7 +220,7 @@ func newAgentStartCmd() *cobra.Command {
 				}
 				if flagDryRun {
 					out().Progress("dry-run: previewing runtime StartVoiceChat request, not calling")
-					return out().Data(map[string]any{"dry_run": true, "request": req})
+					return out().Data(map[string]any{"dry_run": true, "request": previewStartRequest(req)})
 				}
 				out().Progress("calling StartVoiceChat through CLI runtime…")
 				res, err := newVoiceChatAgentClient(cfg).StartVoiceChat(c.Context(), req)
@@ -198,7 +228,7 @@ func newAgentStartCmd() *cobra.Command {
 					return mapOpenAPIError(err)
 				}
 				return out().Data(map[string]any{
-					"task_id": res.TaskID, "room_id": req.RoomID, "status": "running",
+					"task_id": res.TaskID, "room_id": req.RoomID, "status": "running", "request_id": res.RequestID,
 				})
 			}
 			if err := requireCLIAgentControl(cfg, dir); err != nil {
@@ -210,7 +240,7 @@ func newAgentStartCmd() *cobra.Command {
 			}
 			if flagDryRun {
 				out().Progress("dry-run: previewing StartVoiceChat request, not calling")
-				return out().Data(map[string]any{"dry_run": true, "request": req})
+				return out().Data(map[string]any{"dry_run": true, "request": previewStartRequest(req)})
 			}
 			out().Progress("calling StartVoiceChat…")
 			res, err := newVoiceChatAgentClient(cfg).StartVoiceChat(c.Context(), req)
@@ -412,11 +442,12 @@ func mapOpenAPIError(err error) error {
 	if !ok {
 		return errs.Wrap(err, "vertc.openapi.request_failed", "%s", err.Error())
 	}
+	details := map[string]any{"request_id": ae.RequestID, "api_code": ae.Code}
 	if ae.Code != "" {
-		return errs.New("vertc.openapi.api_error", errs.TypePrecondition, "%s", ae.Error()).
+		return errs.New("vertc.openapi.api_error", errs.TypePrecondition, "%s", ae.Error()).WithDetails(details).
 			WithHint("run `%s explain-error %s` or `%s doctor` to triage", meta.BinName, ae.Code, meta.BinName)
 	}
-	return errs.New("vertc.openapi.request_failed", errs.TypeIO, "%s", ae.Error()).
+	return errs.New("vertc.openapi.request_failed", errs.TypeIO, "%s", ae.Error()).WithDetails(details).
 		WithHint("check network/credentials, then `%s doctor`", meta.BinName)
 }
 

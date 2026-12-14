@@ -59,6 +59,12 @@ scripts/                → CI helpers (snapshot-error-codes.sh)
 8. **Skills are Agent 场景工作流, not command manuals** — use a thin top-level
    router for scene decisions, command order, and failure routing; put detailed
    domain knowledge in flat `references/`. Follow `skill-template/skill-template.md`.
+   When writing or reviewing a Skill, explain which decisions hold across
+   different tasks, phrasings and resource names. Keep those rules in the Skill.
+   Put individual prompts, resource lists and expected outcomes in evaluations
+   outside the distributed Skill. Test paraphrases and near misses against
+   decisions, tool calls and results. Reserve exact text checks for contracts
+   such as commands, fields and error codes.
 
 9. **Product contracts have explicit owners.** Scalar defaults live in
    `internal/product/default.go` and are read through `product.Current()`.

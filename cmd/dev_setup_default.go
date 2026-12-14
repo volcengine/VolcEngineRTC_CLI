@@ -26,7 +26,7 @@ func (defaultDevSetupContract) BotSceneDiscoveryRequired(cfg *config.Config) boo
 }
 
 func (defaultDevSetupContract) ShouldResolveBotScenes(cfg *config.Config, options devSetupOptions) bool {
-	return options.Reconfigure || len(options.BotIDs) > 0 || strings.TrimSpace(cfg.Agent.ConfigSource) == ""
+	return options.Reconfigure || options.UseDefault || len(options.BotIDs) > 0 || strings.TrimSpace(cfg.Agent.ConfigSource) == ""
 }
 
 func init() {

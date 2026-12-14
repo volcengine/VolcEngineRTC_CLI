@@ -13,8 +13,9 @@ import (
 // template, doctor, provision, and the agent runtime bridge. AgentConfig.UserId
 // is part of the persisted scene contract; only TargetUserId is runtime-only.
 type ServerScene struct {
-	SceneConfig map[string]any `json:"SceneConfig"`
-	VoiceChat   struct {
+	ManagedAgentEnv []string       `json:"-"`
+	SceneConfig     map[string]any `json:"SceneConfig"`
+	VoiceChat       struct {
 		Config      json.RawMessage `json:"Config"`
 		AgentConfig map[string]any  `json:"AgentConfig"`
 	} `json:"VoiceChat"`
@@ -48,6 +49,13 @@ func ParseServerSceneJSON(raw []byte) (*ServerScene, error) {
 	var configValue map[string]any
 	if err := json.Unmarshal(scene.VoiceChat.Config, &configValue); err != nil || configValue == nil {
 		return nil, fmt.Errorf("VoiceChat.Config must be an object")
+	}
+	if rawAgent, exists := configValue["ManagedAgentConfig"]; exists {
+		names, err := managedAgentEnv(rawAgent)
+		if err != nil {
+			return nil, err
+		}
+		scene.ManagedAgentEnv = names
 	}
 	asr, ok := configValue["ASRConfig"].(map[string]any)
 	if !ok || asr["Provider"] != "volcano" || !isJSONObject(asr["ProviderParams"]) {
@@ -161,4 +169,40 @@ func isJSONObject(value any) bool {
 func isEmptyRawJSON(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
 	return s == "" || s == "null"
+}
+
+func managedAgentEnv(raw any) ([]string, error) {
+	const path = "VoiceChat.Config.ManagedAgentConfig"
+	agent, ok := raw.(map[string]any)
+	enabled, valid := agent["Enable"].(bool)
+	if !ok || !valid {
+		return nil, fmt.Errorf("%s.Enable must be a boolean", path)
+	}
+	if !enabled {
+		return nil, nil
+	}
+	if agent["Provider"] != "ark" {
+		return nil, fmt.Errorf("%s.Provider must be ark", path)
+	}
+	params, _ := agent["ProviderParams"].(map[string]any)
+	var names []string
+	fields := []string{"AgentId", "EnvironmentId", "ApiKey"}
+	if params["SessionId"] != nil {
+		fields = append(fields, "SessionId")
+	}
+	for _, field := range fields {
+		value, _ := params[field].(string)
+		if strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("%s.ProviderParams.%s must be a nonempty string", path, field)
+		}
+		match := envRefPattern.FindStringSubmatch(value)
+		if len(match) > 0 && match[0] == value && strings.ToUpper(value) == value {
+			names = append(names, match[1])
+		} else if field == "ApiKey" || strings.Contains(value, "${") {
+			return nil, fmt.Errorf("%s.ProviderParams.%s requires an uppercase environment variable reference", path, field)
+		} else if field == "SessionId" && !strings.HasPrefix(value, "sesn-") {
+			return nil, fmt.Errorf("%s.ProviderParams.SessionId must start with sesn-", path)
+		}
+	}
+	return names, nil
 }

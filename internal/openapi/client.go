@@ -224,13 +224,18 @@ func (c *Client) Invoke(ctx context.Context, options InvokeOptions) (Response, e
 }
 
 func (c *Client) InvokeResult(ctx context.Context, options InvokeOptions, result any) error {
+	_, err := c.invokeResult(ctx, options, result)
+	return err
+}
+
+func (c *Client) invokeResult(ctx context.Context, options InvokeOptions, result any) (string, error) {
 	response, err := c.Invoke(ctx, options)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var env responseEnvelope
 	if err := json.Unmarshal(response.Body, &env); err != nil {
-		return &APIError{
+		return "", &APIError{
 			Action:     options.Action,
 			Message:    fmt.Sprintf("unparseable response: %s", truncate(string(response.Body), 200)),
 			RequestID:  response.RequestID,
@@ -238,9 +243,9 @@ func (c *Client) InvokeResult(ctx context.Context, options InvokeOptions, result
 		}
 	}
 	if result == nil || len(env.Result) == 0 {
-		return nil
+		return response.RequestID, nil
 	}
-	return json.Unmarshal(env.Result, result)
+	return response.RequestID, json.Unmarshal(env.Result, result)
 }
 
 func (c *Client) endpoint() string {

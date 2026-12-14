@@ -24,12 +24,12 @@
 | StartVoiceChat 下发 | voice-agent | OpenAPI `Result=ok`；或适配层成功 envelope 且无 typed error |
 | 任务初始化 | voice-agent | `taskStart`；Agent 进房或任一下游运行态事实也可反向确认 |
 | Agent 进房 | voice-agent | 房间成员或 AI 状态明确出现 Agent |
-| Agent 订阅用户音频 | integration | 目标用户订阅/收音事件，或 Agent 侧目标远端音量大于 0 |
-| ASR/VAD | voice-agent | 对应 ASR/断句事件；开始说话不等于识别完成 |
+| Agent 订阅用户音频 | integration | Agent 侧目标用户订阅成功回调，或该用户的收音证据 |
+| ASR/VAD | voice-agent | 分别依据识别结果和断句事件确认 |
 | LLM | voice-agent | `llmOutput` 或明确的模型输出事件 |
-| TTS / Agent 音频发布 | voice-agent / integration | `answerStart`、TTS 产帧或 Agent 发布成功，按来源归域 |
+| TTS / Agent 音频发布 | voice-agent / integration | 分别依据合成事件、TTS 产帧和发布成功回调确认 |
 | 用户收到远端音频 | web-sdk | 订阅端收到并解码远端音频首帧，或目标远端音量大于 0 |
-| 用户播放并可听 | web-sdk | 播放成功/出声事实或用户确认听到 |
+| 用户播放并可听 | web-sdk | 播放成功事件确认播放状态，实际出声或用户确认听到证明可听 |
 
 `StartVoiceChat` 同步成功表示请求已下发。缺少未配置的 `taskStart` 回调不构成失败；
 Agent 进房或任一下游对话事件可反向确认任务已初始化。
@@ -67,10 +67,6 @@ Agent 进房或任一下游对话事件可反向确认任务已初始化。
 | LLM | 核对模型开通、配置和模型错误事件 | 明确模型文本输出 |
 | TTS / Agent 音频发布 | 核对 TTS 错误；音色问题交配置能力验证兼容组合 | 远端音频首帧到达 |
 | 用户收到音频但不可听 | `references/web-sdk-diagnosis.md`，检查自动播放、输出设备和播放音量 | 播放成功或用户实际听到 |
-
-常见边界：Token 无效导致进房失败归 `web-sdk:用户进房`；纯 Web SDK 远端音频无法播放归
-`web-sdk:用户播放并可听`。TTS 音色不兼容时，先核对音色、`ResourceId`、`Provider` 的兼容关系；
-没有已验证的替代值时不生成 patch。
 
 ## 权威来源与时效
 

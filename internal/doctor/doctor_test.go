@@ -4,6 +4,7 @@
 package doctor
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -125,6 +126,9 @@ func TestServerManagedAgentChecksServerConfigAndCredentials(t *testing.T) {
 	dir := t.TempDir()
 	writeDefaultScene(t, dir, validSceneJSON)
 	checks := serverManagedAgentChecks(config.Default("demo", "voice-agent", "web"), dir)
+	if _, ok := findCheck(checks, "project.agent.dispatch"); ok {
+		t.Fatal("unexpected task check for voice-only scene")
+	}
 	if c, ok := findCheck(checks, "project.agent.auth"); !ok || c.Status != PASS {
 		t.Fatalf("expected server auth PASS, got %+v", c)
 	}
@@ -136,7 +140,7 @@ func TestServerManagedAgentChecksServerConfigAndCredentials(t *testing.T) {
 func TestServerManagedAgentConfigRejectsIncompleteShape(t *testing.T) {
 	dir := t.TempDir()
 	writeDefaultScene(t, dir, `{}`)
-	check := serverAgentConfigCheck(config.Default("demo", "voice-agent", "web"), dir)
+	check, _ := checkServerScene(config.Default("demo", "voice-agent", "web"), dir)
 	if check.Status != FAIL || check.Hint == "" {
 		t.Fatalf("incomplete server agent config should fail with guidance: %+v", check)
 	}
@@ -145,7 +149,7 @@ func TestServerManagedAgentConfigRejectsIncompleteShape(t *testing.T) {
 func TestServerManagedAgentConfigAcceptsCustomLLM(t *testing.T) {
 	dir := t.TempDir()
 	writeDefaultScene(t, dir, validCustomLLMSceneJSON)
-	check := serverAgentConfigCheck(config.Default("demo", "voice-agent", "web"), dir)
+	check, _ := checkServerScene(config.Default("demo", "voice-agent", "web"), dir)
 	if check.Status != PASS {
 		t.Fatalf("doctor rejected valid CustomLLM scene: %+v", check)
 	}
@@ -158,7 +162,7 @@ func TestServerManagedAgentConfigRejectsCustomLLMWithoutURLWithoutExposingAPIKey
 	extraField := `"API` + `Key":"` + sentinel + `",`
 	raw = strings.Replace(raw, `"Custom":`, extraField+`"Custom":`, 1)
 	writeDefaultScene(t, dir, raw)
-	check := serverAgentConfigCheck(config.Default("demo", "voice-agent", "web"), dir)
+	check, _ := checkServerScene(config.Default("demo", "voice-agent", "web"), dir)
 	if check.Status != FAIL || !strings.Contains(check.Detail, "VoiceChat.Config.LLMConfig.Url") || strings.Contains(check.Detail, sentinel) {
 		t.Fatalf("doctor invalid CustomLLM check = %+v, want Url path without secret", check)
 	}
@@ -205,5 +209,39 @@ func TestMissingRTCAppKeyFailsWhenDevCannotBootstrap(t *testing.T) {
 	credential, ok := findCheck(RunProject(cfg, "", t.TempDir()), "project.credential")
 	if !ok || credential.Status != FAIL {
 		t.Fatalf("non-bootstrap credential check = %+v, want FAIL", credential)
+	}
+}
+
+func TestTaskSceneEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default("demo", "voice-agent", "web")
+	envName := "ARK_TEST_" + strings.ToUpper(rand.Text())
+	envRef := "${" + envName + "}"
+	var scene map[string]any
+	if err := json.Unmarshal([]byte(validSceneJSON), &scene); err != nil {
+		t.Fatal(err)
+	}
+	settings := scene["VoiceChat"].(map[string]any)["Config"].(map[string]any)
+	params := map[string]string{"AgentId": "a", "EnvironmentId": "e", "ApiKey": envRef}
+	settings["ManagedAgentConfig"] = map[string]any{"Enable": true, "Provider": "ark", "ProviderParams": params}
+	raw, err := json.Marshal(scene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDefaultScene(t, dir, string(raw))
+	t.Setenv(envName, "")
+	if c, _ := checkServerScene(cfg, dir); c.Status != FAIL || !strings.Contains(c.Detail, envName) {
+		t.Fatalf("missing key: %+v", c)
+	}
+	marker := rand.Text()
+	t.Setenv(envName, marker)
+	t.Setenv("VOLCENGINE_ACCESS_KEY_ID", rand.Text())
+	t.Setenv("VOLCENGINE_SECRET_ACCESS_KEY", rand.Text())
+	checks := serverManagedAgentChecks(cfg, dir)
+	if c, ok := findCheck(checks, "project.agent.dispatch"); !ok || c.Status != UNKNOWN || !summarize(checks).Runnable || strings.Contains(c.Detail, marker) {
+		t.Fatal("expected a runnable scene with unverified dispatch and no exposed credentials")
+	}
+	if c, _ := checkServerScene(cfg, dir); c.Status != PASS || strings.Contains(c.Detail, marker) {
+		t.Fatal("expected a valid scene without exposed credentials")
 	}
 }

@@ -35,6 +35,7 @@ type SceneResult struct {
 	BotID   string `json:"bot_id"`
 	BotName string `json:"bot_name,omitempty"`
 	Path    string `json:"path"`
+	Data    []byte `json:"-"`
 }
 
 // ListBots is the AibotxQuery entry used by interactive dev setup.
@@ -51,10 +52,7 @@ func ListBots(ctx context.Context, api BotLister) ([]openapi.Bot, error) {
 	return bots, nil
 }
 
-// WriteBotScenes writes selected bots as stable bot-<id>.json alternatives in
-// the configured scene directory. The existing default scene and unrelated
-// scenes are preserved.
-func WriteBotScenes(dir, configFile string, bots []openapi.Bot, dryRun bool) ([]SceneResult, error) {
+func PlanBotScenes(dir, configFile string, bots []openapi.Bot) ([]SceneResult, error) {
 	if len(bots) == 0 {
 		return nil, errs.New("vertc.provision.not_selected", errs.TypeValidation,
 			"at least one conversational-AI bot must be selected")
@@ -73,11 +71,7 @@ func WriteBotScenes(dir, configFile string, bots []openapi.Bot, dryRun bool) ([]
 			WithHint("restore the template scene before running dev")
 	}
 
-	type pendingScene struct {
-		result SceneResult
-		data   []byte
-	}
-	pending := make([]pendingScene, 0, len(bots))
+	pending := make([]SceneResult, 0, len(bots))
 	seenBots := make(map[string]bool, len(bots))
 	seenPaths := make(map[string]bool, len(bots))
 	for index, bot := range bots {
@@ -112,24 +106,19 @@ func WriteBotScenes(dir, configFile string, bots []openapi.Bot, dryRun bool) ([]
 			return nil, errs.New("vertc.provision.write_failed", errs.TypeValidation,
 				"provisioned scene for bot %q is invalid: %s", botID, err)
 		}
-		pending = append(pending, pendingScene{
-			result: SceneResult{BotID: botID, BotName: bot.Name, Path: path},
-			data:   data,
-		})
+		pending = append(pending, SceneResult{BotID: botID, BotName: bot.Name, Path: path, Data: data})
 	}
+	return pending, nil
+}
 
-	results := make([]SceneResult, len(pending))
-	for index, scene := range pending {
-		results[index] = scene.result
-		if dryRun {
-			continue
-		}
-		if err := atomicWriteFile(scene.result.Path, scene.data, 0o644); err != nil {
-			return nil, errs.New("vertc.provision.write_failed", errs.TypeIO,
-				"write bot scene %q: %s", scene.result.Path, err)
+func WriteBotScenes(scenes []SceneResult) error {
+	for _, scene := range scenes {
+		if err := atomicWriteFile(scene.Path, scene.Data, 0o644); err != nil {
+			return errs.New("vertc.provision.write_failed", errs.TypeIO,
+				"write bot scene %q: %s", scene.Path, err)
 		}
 	}
-	return results, nil
+	return nil
 }
 
 func botSceneFileName(bot openapi.Bot) string {

@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/volcengine/VolcEngineRTC_CLI/internal/errs"
 	"github.com/volcengine/VolcEngineRTC_CLI/internal/template"
@@ -39,7 +41,7 @@ func preflightDevPorts(ports template.Ports) error {
 		if port == 0 {
 			continue
 		}
-		if !devPortAvailable(port) {
+		if !devRolePortAvailable(role, port) {
 			details := map[string]any{"role": role, "port": port}
 			message := fmt.Sprintf("%s port %d is already in use", role, port)
 			if occupant := inspectDevPortOccupant(port); occupant != nil {
@@ -219,11 +221,15 @@ func autoSelectDevPorts(ports template.Ports) (template.Ports, error) {
 	if ports.Server > 0 {
 		excluded[ports.Server] = true
 	}
-	for _, port := range []*int{&ports.Web, &ports.Server} {
-		if *port == 0 || devPortAvailable(*port) {
+	for _, endpoint := range []struct {
+		role string
+		port *int
+	}{{"web", &ports.Web}, {"server", &ports.Server}} {
+		port := endpoint.port
+		if *port == 0 || devRolePortAvailable(endpoint.role, *port) {
 			continue
 		}
-		selected, err := findAvailableDevPort(excluded)
+		selected, err := findAvailableDevPort(endpoint.role, excluded)
 		if err != nil {
 			return template.Ports{}, err
 		}
@@ -231,6 +237,31 @@ func autoSelectDevPorts(ports template.Ports) (template.Ports, error) {
 		excluded[selected] = true
 	}
 	return ports, nil
+}
+
+func devRolePortAvailable(role string, port int) bool {
+	if !devPortAvailable(port) {
+		return false
+	}
+	if role != "web" {
+		return true
+	}
+	addresses, _ := net.InterfaceAddrs()
+	for _, addr := range addresses {
+		network, ok := addr.(*net.IPNet)
+		if !ok || network.IP.To4() == nil || !network.IP.IsGlobalUnicast() {
+			continue
+		}
+		listener, err := net.Listen("tcp4", net.JoinHostPort(network.IP.String(), strconv.Itoa(port)))
+		if err != nil {
+			if errors.Is(err, syscall.EADDRINUSE) {
+				return false
+			}
+			continue
+		}
+		_ = listener.Close()
+	}
+	return true
 }
 
 func devPortAvailable(port int) bool {
@@ -253,7 +284,7 @@ func devPortAvailable(port int) bool {
 	return true
 }
 
-func findAvailableDevPort(excluded map[int]bool) (int, error) {
+func findAvailableDevPort(role string, excluded map[int]bool) (int, error) {
 	for range 10 {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -262,7 +293,7 @@ func findAvailableDevPort(excluded map[int]bool) (int, error) {
 		}
 		port := listener.Addr().(*net.TCPAddr).Port
 		_ = listener.Close()
-		if !excluded[port] {
+		if !excluded[port] && devRolePortAvailable(role, port) {
 			return port, nil
 		}
 	}

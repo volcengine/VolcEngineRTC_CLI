@@ -27,8 +27,7 @@
         "SilenceTime": 600,
         "AIVAD": false,
         "ForceBeginThreshold": 0,
-        "ForceEnd": false,
-        "VolumeGain": 1.0
+        "ForceEnd": false
       },
       "InterruptConfig": {"InterruptSpeechDuration": 0, "InterruptKeywords": []},
       "TurnDetectionMode": 0
@@ -38,13 +37,11 @@
       "Provider": "volcano_bidirection",
       "ProviderParams": {
         "ResourceId": "volc.service_type.10029",
-        "audio": {"voice_type": "zh_female_linjianvhai_moon_bigtts", "speech_rate": 0},
-        "Additions": {"enable_latex_tn": false}
+        "audio": {"voice_type": "zh_female_linjianvhai_moon_bigtts", "speech_rate": 0}
       },
       "IgnoreBracketText": [],
       "Context": {"TagParse": false, "QuoteUserQuestion": true},
-      "Prefill": true,
-      "InterruptMode": 0
+      "Prefill": true
     },
     "LLMConfig": {
       "AutoActive": true,

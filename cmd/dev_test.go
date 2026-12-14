@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net"
@@ -60,7 +61,7 @@ func (f *fakeRTCAppClient) AibotxQuery(context.Context, int, int) ([]openapi.Bot
 
 func TestDevSetupFlags(t *testing.T) {
 	cmd := newDevCmd()
-	for _, name := range []string{"app-id", "bot-id", "reconfigure", "web-port", "server-port", "auto-port"} {
+	for _, name := range []string{"app-id", "bot-id", "use-default", "reconfigure", "web-port", "server-port", "auto-port"} {
 		if cmd.Flags().Lookup(name) == nil {
 			t.Fatalf("missing dev flag %q", name)
 		}
@@ -69,10 +70,17 @@ func TestDevSetupFlags(t *testing.T) {
 		t.Fatal("dev --list-resources should not be exposed")
 	}
 
-	err := validateDevSetupFlags(config.Default("demo", "test-scene", "web"), []string{"bot"})
+	err := validateDevSetupFlags(config.Default("demo", "test-scene", "web"), devSetupOptions{BotIDs: []string{"bot"}})
 	typed, ok := errs.As(err)
 	if !ok || typed.Code != "vertc.cli.invalid_flag" {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestUseDefaultRequiresVoiceAgent(t *testing.T) {
+	err := validateDevSetupFlags(config.Default("demo", "test-scene", "web"), devSetupOptions{UseDefault: true})
+	if typed, ok := errs.As(err); !ok || typed.Code != "vertc.cli.invalid_flag" || typed.Param != "--use-default" {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -198,6 +206,9 @@ func TestBootstrapNonInteractiveReturnsBotCandidatesBeforeAppKey(t *testing.T) {
 	if fake.requestedID != "" {
 		t.Fatal("selection ambiguity fetched AppKey")
 	}
+	if !strings.Contains(typed.Hint, conversationalAIConsoleURL) {
+		t.Fatalf("missing bot management link: %q", typed.Hint)
+	}
 	if strings.Contains(typed.Hint, "--app-key") {
 		t.Fatalf("hint exposed AppKey argument: %q", typed.Hint)
 	}
@@ -250,8 +261,54 @@ func TestBootstrapZeroBotsUsesAndPersistsDefaultScene(t *testing.T) {
 	if fake.botCalls != 1 || fake.requestedID != "only-app" {
 		t.Fatalf("OpenAPI calls: bot=%d appKey=%q", fake.botCalls, fake.requestedID)
 	}
-	if !strings.Contains(prompt.String(), conversationalAIConsoleURL) {
-		t.Fatalf("missing console guidance: %q", prompt.String())
+	for _, want := range []string{"Using the built-in scene", provision.DefaultConfigFile, conversationalAIConsoleURL, meta.BinName + " dev --reconfigure"} {
+		if !strings.Contains(prompt.String(), want) {
+			t.Errorf("missing %q in default scene guidance: %q", want, prompt.String())
+		}
+	}
+}
+
+func TestUseDefaultSkipsBotDiscoveryAndPreservesImports(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, provision.DefaultConfigFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default("demo", "voice-agent", "web")
+	cfg.Agent.ConfigFile = "server/scenes/bot-one.json"
+	cfg.Agent.ConfigSource = config.AgentConfigSourceBot
+	imported := filepath.Join(dir, cfg.Agent.ConfigFile)
+	for _, file := range []string{path, imported} {
+		if err := os.WriteFile(file, []byte(validVoiceAgentScene), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("RTC_APP_ID", "existing-app")
+	t.Setenv("RTC_APP_KEY", "existing-key")
+	fake := &fakeRTCAppClient{bots: []openapi.Bot{{ID: "one"}, {ID: "two"}}}
+	oldFactory := newDevConsoleClient
+	newDevConsoleClient = func(*config.Config) (devConsoleClient, error) { return fake, nil }
+	t.Cleanup(func() { newDevConsoleClient = oldFactory })
+
+	var prompt bytes.Buffer
+	restore, err := bootstrapDevRTCAppCredentialsWithOptions(context.Background(), cfg, dir,
+		strings.NewReader(""), &prompt, devSetupOptions{UseDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
+	if fake.botCalls != 0 || fake.listRequests != 0 || fake.requestedID != "" {
+		t.Fatal("explicit default with configured credentials queried the console")
+	}
+	if !strings.Contains(prompt.String(), "Using the built-in scene") || strings.Contains(prompt.String(), "No cloud bots") {
+		t.Fatalf("unexpected explicit default guidance: %s", prompt.String())
+	}
+	saved, err := config.Load(config.Path(dir))
+	if err != nil || saved.Agent.ConfigFile != provision.DefaultConfigFile || saved.Agent.ConfigSource != config.AgentConfigSourceDefault {
+		t.Fatalf("expected persisted default: %v", err)
+	}
+	if data, err := os.ReadFile(imported); err != nil || string(data) != validVoiceAgentScene {
+		t.Fatalf("imported scene changed: %v", err)
 	}
 }
 
@@ -487,6 +544,9 @@ func TestSelectRTCBotsAllowsMultipleSelections(t *testing.T) {
 	if len(selected) != 2 || selected[0].ID != "one" || selected[1].ID != "two" {
 		t.Fatalf("selected bots = %+v", selected)
 	}
+	if strings.Count(output.String(), conversationalAIConsoleURL) != 1 {
+		t.Fatalf("expected one bot management link: %q", output.String())
+	}
 	if !strings.Contains(output.String(), "space toggle") {
 		t.Fatal("selector did not render multi-select instructions")
 	}
@@ -557,6 +617,87 @@ func TestBootstrapDevRTCAppCredentialsWritesBotScenesWithoutChangingDefault(t *t
 	}
 }
 
+func TestReimportBotScene(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default("demo", "voice-agent", "web")
+	path := filepath.Join(dir, provision.DefaultConfigFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(validVoiceAgentScene), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RTC_APP_ID", "my-app")
+	t.Setenv("RTC_APP_KEY", "test-key")
+	oldFactory, oldTerminal := newDevConsoleClient, rtcInputIsTerminal
+	t.Cleanup(func() { newDevConsoleClient, rtcInputIsTerminal = oldFactory, oldTerminal })
+	scene, err := config.ParseServerSceneJSON([]byte(validVoiceAgentScene))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeRTCAppClient{bots: []openapi.Bot{{ID: "one", Name: "Test", Config: scene.VoiceChat.Config}}}
+	newDevConsoleClient = func(*config.Config) (devConsoleClient, error) { return client, nil }
+	run := func(interactive, overwrite bool, answer string) string {
+		rtcInputIsTerminal = func(io.Reader) bool { return interactive }
+		var prompt bytes.Buffer
+		restore, err := bootstrapDevRTCAppCredentialsWithOptions(context.Background(), cfg, dir, strings.NewReader(answer), &prompt, devSetupOptions{BotIDs: []string{"one"}, OverwriteBot: overwrite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore()
+		return prompt.String()
+	}
+	run(false, false, "")
+	cfg, err = config.Load(config.Path(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot := filepath.Join(dir, cfg.Agent.ConfigFile)
+	original, err := os.ReadFile(bot)
+	if err != nil || cfg.Agent.ImportHashes["bot-one"] != sceneHash(original) {
+		t.Fatalf("import hash: %v", err)
+	}
+	if got := devSceneSummary(cfg, dir); !strings.Contains(got, "my-app") || !strings.Contains(got, "cloud import") || !strings.Contains(got, "endpoint ep-test") {
+		t.Fatal(got)
+	}
+	if got := run(true, false, ""); got != "" {
+		t.Fatalf("identical scene: %s", got)
+	}
+	testValue := rand.Text()
+	var localScene map[string]any
+	if err := json.Unmarshal(original, &localScene); err != nil {
+		t.Fatal(err)
+	}
+	settings := localScene["VoiceChat"].(map[string]any)["Config"].(map[string]any)
+	settings["LLMConfig"] = map[string]string{"Mode": "ArkV3", "ModelName": "local-model", "ApiKey": testValue}
+	local, err := json.Marshal(localScene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tty, force bool
+		answer     string
+		want       []byte
+	}{
+		{false, false, "", local}, {true, false, "\n", local}, {true, false, "yes\n", original}, {false, true, "", original},
+	} {
+		if err := os.WriteFile(bot, local, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := devSceneSummary(cfg, dir); !strings.Contains(got, "locally modified") || !strings.Contains(got, "local-model") || strings.Contains(got, testValue) {
+			t.Fatal(got)
+		}
+		prompt := run(tc.tty, tc.force, tc.answer)
+		if !strings.Contains(prompt, "LLMConfig") || strings.Contains(prompt, testValue) {
+			t.Fatal(prompt)
+		}
+		got, err := os.ReadFile(bot)
+		if err != nil || !bytes.Equal(got, tc.want) {
+			t.Fatalf("re-import mismatch: %s, %v", prompt, err)
+		}
+	}
+}
+
 func TestBootstrapDevRTCAppCredentialsRollsBackHandledWriteFailures(t *testing.T) {
 	newFixture := func(t *testing.T) (string, *config.Config, *fakeRTCAppClient, string, []byte) {
 		t.Helper()
@@ -586,11 +727,11 @@ func TestBootstrapDevRTCAppCredentialsRollsBackHandledWriteFailures(t *testing.T
 
 	for _, test := range []struct {
 		name        string
-		injectWrite func(t *testing.T, realEnv func(string, map[string]string) ([]string, error), realScenes func(string, string, []openapi.Bot, bool) ([]provision.SceneResult, error))
+		injectWrite func(t *testing.T, realEnv func(string, map[string]string) ([]string, error), realScenes func([]provision.SceneResult) error)
 	}{
 		{
 			name: "env writer corrupts then fails",
-			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), _ func(string, string, []openapi.Bot, bool) ([]provision.SceneResult, error)) {
+			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), _ func([]provision.SceneResult) error) {
 				writeDevProjectEnv = func(path string, _ map[string]string) ([]string, error) {
 					if err := os.WriteFile(path, []byte("corrupt\n"), 0o600); err != nil {
 						t.Fatal(err)
@@ -601,21 +742,18 @@ func TestBootstrapDevRTCAppCredentialsRollsBackHandledWriteFailures(t *testing.T
 		},
 		{
 			name: "scene writer commits one file then fails",
-			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), realScenes func(string, string, []openapi.Bot, bool) ([]provision.SceneResult, error)) {
-				writeDevBotScenes = func(dir, configFile string, bots []openapi.Bot, dryRun bool) ([]provision.SceneResult, error) {
-					if dryRun {
-						return realScenes(dir, configFile, bots, true)
-					}
-					if _, err := realScenes(dir, configFile, bots[:1], false); err != nil {
+			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), realScenes func([]provision.SceneResult) error) {
+				writeDevBotScenes = func(scenes []provision.SceneResult) error {
+					if err := realScenes(scenes[:1]); err != nil {
 						t.Fatal(err)
 					}
-					return nil, errs.New("vertc.provision.write_failed", errs.TypeIO, "injected scene failure")
+					return errs.New("vertc.provision.write_failed", errs.TypeIO, "injected scene failure")
 				}
 			},
 		},
 		{
 			name: "config writer corrupts after scenes then fails",
-			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), _ func(string, string, []openapi.Bot, bool) ([]provision.SceneResult, error)) {
+			injectWrite: func(t *testing.T, _ func(string, map[string]string) ([]string, error), _ func([]provision.SceneResult) error) {
 				writeDevConfig = func(_ *config.Config, path string) error {
 					if err := os.WriteFile(path, []byte("corrupt\n"), 0o644); err != nil {
 						t.Fatal(err)

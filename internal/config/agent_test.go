@@ -4,6 +4,7 @@
 package config
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -342,5 +343,54 @@ func TestAgentFieldSetGet(t *testing.T) {
 	v, err := c.Get("agent.config_file")
 	if err != nil || v != "custom.json" {
 		t.Fatalf("set/get agent field mismatch: %q %v", v, err)
+	}
+}
+
+func TestManagedAgentScene(t *testing.T) {
+	const envName = "ARK_API_KEY"
+	const envRef = "${" + envName + "}"
+	marker := rand.Text()
+	build := func(t *testing.T, mutate func(map[string]any)) []byte {
+		t.Helper()
+		var scene map[string]any
+		if err := json.Unmarshal([]byte(validServerAgentConfig), &scene); err != nil {
+			t.Fatal(err)
+		}
+		cfg := scene["VoiceChat"].(map[string]any)["Config"].(map[string]any)
+		params := map[string]string{"AgentId": "agent", "EnvironmentId": "env", "ApiKey": envRef}
+		agent := map[string]any{"Enable": true, "Provider": "ark", "ProviderParams": params}
+		if mutate != nil {
+			mutate(agent)
+		}
+		cfg["ManagedAgentConfig"] = agent
+		raw, err := json.Marshal(scene)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	got, err := ParseServerSceneJSON(build(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.ManagedAgentEnv) != 1 || got.ManagedAgentEnv[0] != envName {
+		t.Fatalf("managed agent environment: %v", got.ManagedAgentEnv)
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"missing environment":  func(a map[string]any) { delete(a["ProviderParams"].(map[string]string), "EnvironmentId") },
+		"missing credential":   func(a map[string]any) { delete(a["ProviderParams"].(map[string]string), "ApiKey") },
+		"inline credential":    func(a map[string]any) { a["ProviderParams"].(map[string]string)["ApiKey"] = marker },
+		"unsupported provider": func(a map[string]any) { a["Provider"] = "unknown" },
+		"invalid session":      func(a map[string]any) { a["ProviderParams"].(map[string]string)["SessionId"] = "invalid" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateServerAgentConfigJSON(build(t, mutate)); err == nil || strings.Contains(err.Error(), marker) {
+				t.Fatal("expected validation error without credential values")
+			}
+		})
+	}
+	disabled := build(t, func(a map[string]any) { a["Enable"] = false; delete(a, "ProviderParams") })
+	if err := ValidateServerAgentConfigJSON(disabled); err != nil {
+		t.Fatal(err)
 	}
 }

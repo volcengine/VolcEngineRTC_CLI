@@ -39,7 +39,7 @@ my-agent/
 3. 将 `RTC_APP_ID` 和 `RTC_APP_KEY` 写入 `.env.local`；
 4. 将每个已选智能体的 VoiceChat 配置写入 `server/scenes/bot-<id>.json`，不覆盖 `default.json`。
 
-只有一个 RTC 应用时会自动选择；存在多个应用时才要求用户选择。智能体不同：只要查询到智能体，即使只有一个，也需要用户确认。这样可以把内置默认场景明确保留为“账号下没有智能体”时的回退方案。
+只有一个 RTC 应用时会自动选择；存在多个应用时才要求用户选择。智能体不同：只要查询到智能体，即使只有一个，也需要用户确认。查询结果为空时，CLI 会提示已使用内置场景。脚本可通过 `vertc dev --use-default` 跳过智能体查询并保存内置场景。
 
 非交互终端无法代替用户选择。此时 `dev` 返回带公开候选项的类型化错误：
 
@@ -50,6 +50,8 @@ vertc dev --app-id <app-id> --bot-id <bot-id>
 ```
 
 需要选择多个智能体时，重复传入 `--bot-id`。要重新选择 RTC 应用或智能体场景，运行 `vertc dev --reconfigure`；已有的其他场景文件不会被删除。
+
+启动时可查看 AppID、首选场景来源和模型或接入点。CLI 将导入文件的 SHA-256 记在 `agent.import_hashes`，本地文件变化后会标记为已修改。旧项目缺少摘要时，修改状态未知。重新导入时可查看差异项并选择是否覆盖，默认保留本地文件。
 
 ### 端口检查
 
@@ -192,7 +194,9 @@ The first `vertc dev` inside the generated directory then:
 
 One RTC application is selected automatically; multiple applications require a
 selection. Any existing agent requires a user selection so the built-in default
-remains a zero-agent fallback. In a non-interactive terminal, `dev` returns
+is used automatically when no agents are found. Scripts can run
+`vertc dev --use-default` to skip agent discovery and save the built-in scene.
+In a non-interactive terminal, `dev` returns
 public candidates in a typed selection error:
 
 ```bash
@@ -200,6 +204,8 @@ vertc dev
 # choose from error.details.apps or error.details.bots
 vertc dev --app-id <app-id> --bot-id <bot-id>
 ```
+
+Startup shows the AppID, initial scene source and model or endpoint. The CLI records imported file digests in `agent.import_hashes` to detect local edits. Reimport shows differing sections and keeps local files by default.
 
 Repeat `--bot-id` to select multiple bots. Run `vertc dev --reconfigure` to
 select the RTC application and bot scenes again. Existing bot scene files are

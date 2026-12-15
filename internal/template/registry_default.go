@@ -8,8 +8,8 @@ import "github.com/volcengine/VolcEngineRTC_CLI/internal/product"
 const rtcWebSDKVersion = product.DefaultSDKVersion
 
 const (
-	voiceAgentRemoteCommit     = "88912e4d3eb8d00e99d733050f2f7bbc66e4ee08"
-	voiceAgentProductionSHA256 = "e361fed407e51c7df9853bacb1f62a15b63b7a8c6eb6d8daa5c615f9eb4aba65"
+	voiceAgentRemoteCommit     = "a17c1eef196362b5272bd3eb96739af089e11375"
+	voiceAgentProductionSHA256 = "4f4789e28466e4399dcc582240e22293fa6e1452e9d77df2d640bf2e695c45ce"
 )
 
 // The URL and checksum are variables so subprocess E2E tests can replace them

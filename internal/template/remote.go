@@ -12,12 +12,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -62,42 +60,7 @@ func Resolve(ctx context.Context, t Template, cfg *config.Config, opts RemoteOpt
 	if t.Remote == nil {
 		return Render(t, cfg)
 	}
-	files, err := FetchRemote(ctx, *t.Remote, opts)
-	if err != nil {
-		return nil, err
-	}
-	return applyBundledFiles(files, strings.ToLower(t.Remote.SHA256))
-}
-
-func applyBundledFiles(files []RenderedFile, digest string) ([]RenderedFile, error) {
-	root := "files/" + digest
-	err := fs.WalkDir(templateFS, root, func(name string, entry fs.DirEntry, err error) error {
-		if name == root && os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		data, err := templateFS.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		rel := strings.TrimPrefix(name, root+"/")
-		file := RenderedFile{Path: rel, Content: string(data), Bytes: len(data)}
-		i, found := slices.BinarySearchFunc(files, rel, func(f RenderedFile, target string) int {
-			return strings.Compare(f.Path, target)
-		})
-		if found {
-			files[i] = file
-		} else {
-			files = slices.Insert(files, i, file)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, errs.New("vertc.template.render_failed", errs.TypeIO, "read bundled template files: %s", err)
-	}
-	return files, nil
+	return FetchRemote(ctx, *t.Remote, opts)
 }
 
 // FetchRemote downloads (or reuses) an immutable archive, verifies it, safely

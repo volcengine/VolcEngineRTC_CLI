@@ -68,8 +68,8 @@
     "sdk_name": "@volcengine/rtc",
     "sdk_version": "4.69.3",
     "repository": "volcengine/rtc-aigc-demo",
-    "commit": "88912e4d3eb8d00e99d733050f2f7bbc66e4ee08",
-    "sha256": "e361fed407e51c7df9853bacb1f62a15b63b7a8c6eb6d8daa5c615f9eb4aba65"
+    "commit": "a17c1eef196362b5272bd3eb96739af089e11375",
+    "sha256": "4f4789e28466e4399dcc582240e22293fa6e1452e9d77df2d640bf2e695c45ce"
   },
   "doctor_check_ids": ["cli.runtime", "cli.version", "cli.update", "cli.toolchain", "cli.auth"],
   "docs_mcp_endpoint": "https://topic.bytedance.com/mcp/rtc"

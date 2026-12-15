@@ -60,6 +60,27 @@ func TestRemoteDownloadURLUsesImmutableCodeloadArchive(t *testing.T) {
 	}
 }
 
+func TestVoiceAgentBundledFilesMatchOnlyPinnedArchive(t *testing.T) {
+	const page = "web/src/pages/MainPage/index.tsx"
+	const testPage = "web/src/pages/MainPage/index.test.ts"
+	original := RenderedFile{Path: page, Content: "original", Bytes: 8}
+	other := RenderedFile{Path: "web/package.json", Content: "{}", Bytes: 2}
+	files := []RenderedFile{other, original}
+	unchanged, err := applyBundledFiles(files, strings.Repeat("0", 64))
+	if err != nil || len(unchanged) != 2 || unchanged[1] != original {
+		t.Fatalf("unexpected change to another archive: %v", err)
+	}
+	got, err := applyBundledFiles(files, voiceAgentProductionSHA256)
+	if err != nil || len(got) != 3 || got[0] != other || got[1].Path != testPage || got[2].Path != page {
+		t.Fatalf("unexpected bundled file set: %v", err)
+	}
+	for _, f := range got[1:] {
+		if f.Content == "" || f.Content == original.Content || f.Bytes != len(f.Content) {
+			t.Fatalf("invalid bundled contents for %s", f.Path)
+		}
+	}
+}
+
 func TestFetchRemoteCachesAndWorksOffline(t *testing.T) {
 	archive := archiveMap(t, "repo-commit", remoteFixture())
 	sum := sha256.Sum256(archive)

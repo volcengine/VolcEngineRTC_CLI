@@ -24,10 +24,10 @@ chmod +x "$tmp/bin/go"
 
 PATH="$tmp/bin:$PATH" TOOLCHAIN_CAPTURE="$capture" make -s -C "$repo_root" tools
 
-expected="go$(awk '/^go / { print $2; exit }' "$repo_root/go.mod")"
+go_version="go$(awk '/^go / { print $2; exit }' "$repo_root/go.mod")"
 actual="$(cat "$capture")"
-[[ "$actual" == "$expected" ]] || {
-  echo "tools used GOTOOLCHAIN=${actual:-<unset>}; expected $expected" >&2
+[[ "$actual" == "$go_version" ]] || {
+  echo "tools used GOTOOLCHAIN=${actual:-<unset>}; expected $go_version" >&2
   exit 1
 }
 
@@ -42,7 +42,7 @@ expected="go1.26.4"
 windows_ci="$repo_root/scripts/ci-windows.ps1"
 workflow="$repo_root/.github/workflows/ci.yml"
 [[ -f "$windows_ci" ]]
-grep -Fq '$requiredGoVersion = "go1.26.9"' "$windows_ci"
+grep -Fq "\$requiredGoVersion = \"$go_version\"" "$windows_ci"
 grep -Fq 'go test -count=1 ./...' "$windows_ci"
 grep -Fq 'go build -trimpath -o $binary .' "$windows_ci"
 grep -Fq 'run: ./scripts/ci-windows.ps1' "$workflow"

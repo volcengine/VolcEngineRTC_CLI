@@ -60,6 +60,24 @@ func TestPrepareDevPortTaskEnvWritesNodeRoleBridge(t *testing.T) {
 	}
 }
 
+func TestDevPortConflictTracksListener(t *testing.T) {
+	const host = "127.0.0.1"
+	listener, err := net.Listen("tcp4", host+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if !devPortConflict(host, port) {
+		t.Errorf("missed active listener on port %d", port)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if devPortConflict(host, port) {
+		t.Errorf("released port %d reported as occupied", port)
+	}
+}
+
 func TestDevPortAvailableRejectsIPv6Listener(t *testing.T) {
 	listener, err := net.Listen("tcp", "[::1]:0")
 	if err != nil {

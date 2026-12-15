@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/volcengine/VolcEngineRTC_CLI/internal/errs"
 	"github.com/volcengine/VolcEngineRTC_CLI/internal/template"
@@ -252,35 +250,27 @@ func devRolePortAvailable(role string, port int) bool {
 		if !ok || network.IP.To4() == nil || !network.IP.IsGlobalUnicast() {
 			continue
 		}
-		listener, err := net.Listen("tcp4", net.JoinHostPort(network.IP.String(), strconv.Itoa(port)))
-		if err != nil {
-			if errors.Is(err, syscall.EADDRINUSE) {
-				return false
-			}
-			continue
+		if devPortConflict(network.IP.String(), port) {
+			return false
 		}
-		_ = listener.Close()
 	}
 	return true
 }
 
 func devPortAvailable(port int) bool {
-	for _, host := range []string{"127.0.0.1", "::1"} {
-		listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
-		if err != nil {
-			// IPv6 can be disabled on the host. Only treat an IPv6 bind failure as
-			// an occupied port when the loopback family itself is available.
-			if host == "::1" {
-				probe, probeErr := net.Listen("tcp", "[::1]:0")
-				if probeErr != nil {
-					continue
-				}
-				_ = probe.Close()
-			}
-			return false
-		}
-		_ = listener.Close()
+	return canListenTCP("127.0.0.1", port) && !devPortConflict("::1", port)
+}
+
+func devPortConflict(host string, port int) bool {
+	return !canListenTCP(host, port) && canListenTCP(host, 0)
+}
+
+func canListenTCP(host string, port int) bool {
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return false
 	}
+	_ = listener.Close()
 	return true
 }
 

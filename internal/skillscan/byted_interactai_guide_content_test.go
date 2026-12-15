@@ -52,7 +52,7 @@ func readSkillFile(t *testing.T, rel string) string {
 	if err != nil {
 		t.Fatalf("read %s: %v", rel, err)
 	}
-	return string(data)
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 // declaredDomain extracts the "**Domain**: <value>" marker from a reference.

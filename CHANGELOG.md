@@ -13,6 +13,7 @@
 
 - 运行 `vertc dev --use-default` 可跳过云端智能体查询，使用内置语音场景。启动时可查看 AppID、场景来源和模型或接入点。
 - 重新导入智能体时，CLI 会列出差异并默认保留本地修改。确认覆盖时使用 `vertc dev --bot-id <id> --overwrite-bot`。
+- 新建的 Web 项目可按需接入火山方舟 Managed Agent。配置任务场景后，可在通话中查看任务进度、下载生成的文件。
 - `vertc doctor` 可检查火山方舟 Managed Agent 配置和环境变量。`vertc agent start --dry-run` 会隐藏请求中的 API Key。
 
 ### 改进

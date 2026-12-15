@@ -60,24 +60,29 @@ func TestRemoteDownloadURLUsesImmutableCodeloadArchive(t *testing.T) {
 	}
 }
 
-func TestVoiceAgentBundledFilesMatchOnlyPinnedArchive(t *testing.T) {
-	const page = "web/src/pages/MainPage/index.tsx"
-	const testPage = "web/src/pages/MainPage/index.test.ts"
-	original := RenderedFile{Path: page, Content: "original", Bytes: 8}
-	other := RenderedFile{Path: "web/package.json", Content: "{}", Bytes: 2}
-	files := []RenderedFile{other, original}
-	unchanged, err := applyBundledFiles(files, strings.Repeat("0", 64))
-	if err != nil || len(unchanged) != 2 || unchanged[1] != original {
-		t.Fatalf("unexpected change to another archive: %v", err)
+type offlineTransport struct {
+	requestedURL string
+}
+
+func (tr *offlineTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	tr.requestedURL = req.URL.String()
+	return nil, http.ErrServerClosed
+}
+
+func TestVoiceAgentColdCacheRequiresPinnedDownload(t *testing.T) {
+	tmpl, ok := Find("voice-agent", "web")
+	if !ok {
+		t.Fatal("missing voice-agent/web template")
 	}
-	got, err := applyBundledFiles(files, voiceAgentProductionSHA256)
-	if err != nil || len(got) != 3 || got[0] != other || got[1].Path != testPage || got[2].Path != page {
-		t.Fatalf("unexpected bundled file set: %v", err)
-	}
-	for _, f := range got[1:] {
-		if f.Content == "" || f.Content == original.Content || f.Bytes != len(f.Content) {
-			t.Fatalf("invalid bundled contents for %s", f.Path)
-		}
+	transport := &offlineTransport{}
+	_, err := Resolve(context.Background(), tmpl, nil, RemoteOptions{
+		CacheDir: t.TempDir(),
+		Client:   &http.Client{Transport: transport},
+	})
+	assertErrorCode(t, err, "vertc.template.download_failed")
+	want := "https://codeload.github.com/volcengine/rtc-aigc-demo/tar.gz/" + voiceAgentRemoteCommit
+	if transport.requestedURL != want {
+		t.Fatalf("requested %q, want %q", transport.requestedURL, want)
 	}
 }
 

@@ -80,3 +80,10 @@
 {"id":"c11","user":"刚导入的 Bot 只配置了接入点 ID。能确认它使用的模型是否已下线吗？"}
 {"id":"c12","user":"用导入的 Bot 试聊，用户识别结果已送达，没收到回复，也没有明确错误。下一步怎么排查？"}
 {"id":"c13","user":"我同意接入火山方舟 Managed Agent。当前项目没有 server/managedAgent.js，也没有其他任务实现，能先推荐会后整理文稿的助手吗？"}
+{"id":"m20","user":"通过 VE CLI 和 VE RTC CLI，帮我开发一个边说边写文档的应用。","askManagedAgent":"delivery"}
+{"id":"m21","user":"帮我开发一个可以边聊天边办公的 AI 助手。","askManagedAgent":"confirm"}
+{"id":"m22","user":"帮我做一个语音助手，我让它写报告的时候，还能继续跟它聊天。","askManagedAgent":"confirm","expectedRoute":"managed"}
+{"id":"m23","user":"帮我做一个能够同时处理多个工作任务的实时语音助手。","askManagedAgent":"confirm","expectedRoute":"managed"}
+{"id":"m24","user":"帮我做一个语音办公应用，用户可以随时询问之前交代的工作做到哪一步了。","askManagedAgent":"confirm","expectedRoute":"managed"}
+{"id":"m25","user":"做个语音助手，我要练习如何问同事项目做到了哪一步，让它扮演同事和我对话。","expectedRoute":"realtime"}
+{"id":"m26","user":"我选普通实时语音方案，进度由我手动登记，把记录显示在当前通话页。","expectedRoute":"realtime"}

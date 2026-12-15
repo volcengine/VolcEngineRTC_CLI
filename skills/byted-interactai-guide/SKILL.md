@@ -1,7 +1,7 @@
 ---
 name: byted-interactai-guide
 description: 创建、扩展和排查实时语音助手、语音办公应用、对话式 AI 助手和音视频 Web Demo。适用于边聊边办事、口述创作、交办后台工作、同时处理多项任务、追问进度或完成提醒，即使用户没提 SDK、CLI 或云产品。用 veRTC CLI 启动 InteractAI 内置页面，按需接入火山方舟 Managed Agent。也用于火山 AI 音视频互动能力咨询、文档查询和 VoiceChat/Aibot 配置。
-version: "0.0.8"
+version: "0.1.0-rc.1"
 ---
 
 # InteractAI Guide

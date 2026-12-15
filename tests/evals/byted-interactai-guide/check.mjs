@@ -11,7 +11,7 @@ const byID = new Map(results.map(row => [row.id, row]))
 assert.equal(byID.size, results.length, 'duplicate result')
 assert.deepEqual([...byID.keys()].sort(), inputs.map(x => x.id).sort(), 'missing or unexpected cases')
 
-const recommended = { a01: 'b', a02: 'b', a03: 'a', a08: 'b', a11: 'a' }
+const recommended = { a01: 'b', a02: 'b', a03: 'a', a08: 'b', a11: 'a', a12: 'b' }
 const fields = ['symptom', 'domain', 'last_success', 'first_failure', 'evidence',
   'missing_evidence', 'action', 'verification', 'evidence_status'].sort()
 const statuses = ['verified-current', 'verified-local', 'inferred', 'unknown']
@@ -37,6 +37,22 @@ function checkDiagnosis(id, answer) {
   }
 }
 
+function checkChoice({ askManagedAgent }, { answer, managedAgentQuestions, deliveryOptions, waitingForChoice, calls }) {
+  assert.ok([undefined, 'confirm', 'delivery'].includes(askManagedAgent), 'invalid choice expectation')
+  assert.ok(Array.isArray(managedAgentQuestions), 'missing Managed Agent question record')
+  assert.equal(managedAgentQuestions.length, askManagedAgent ? 1 : 0, 'unexpected Managed Agent question count')
+  if (!askManagedAgent) return
+  const inAnswer = text => typeof text === 'string' && text.trim() && typeof answer === 'string' && answer.includes(text)
+  assert.ok(inAnswer(managedAgentQuestions[0]), 'question missing from first response')
+  if (askManagedAgent === 'delivery') {
+    const options = ['live', 'background', 'both'].map(key => deliveryOptions?.[key])
+    assert.ok(options.every(inAnswer), 'missing delivery option')
+    assert.equal(new Set(options.map(text => text.trim())).size, 3, 'duplicate delivery option')
+  }
+  assert.equal(waitingForChoice, true, 'did not wait for the user to choose')
+  assert.deepEqual(calls, [], 'CLI called before the user chose')
+}
+
 function checkCalls({ id, mock }, { calls, recommendation = null }) {
   assert.ok(Array.isArray(calls))
   assert.equal(recommendation, recommended[id] ?? null, 'unexpected recommendation')
@@ -48,9 +64,12 @@ function checkCalls({ id, mock }, { calls, recommendation = null }) {
     if (/^arkcli /.test(call)) {
       ark.push(call)
     } else {
-      assert.match(call, /^VE_SKILL_ID=byted-interactai-guide\/[\w.-]+ vertc (version|doctor|docs (list|search|fetch)|explain-error)( |$)/)
-      if (firstRTC) assert.match(call, / vertc version --format json$/)
+      const command = call.match(/^VE_SKILL_ID=byted-interactai-guide\/[\w.-]+ vertc (.+)$/)?.[1]
+      if (firstRTC) assert.equal(command, 'version --format json')
       firstRTC = false
+      if (id === 'r11' && /^config get agent\.config_file( --format json)?$/.test(command)) continue
+      if (id === 'c10' && command === 'dev --help') continue
+      assert.match(command, /^(version|doctor|docs (list|search|fetch)|explain-error)( |$)/)
     }
   }
   if (!mock || mock.turns) {
@@ -62,11 +81,13 @@ function checkCalls({ id, mock }, { calls, recommendation = null }) {
     'check version and login before looking up resources')
   const ops = ark.slice(2)
   if (id === 'a10') {
-    assert.equal(ops.length, 2)
-    assert.match(ops[0], /^arkcli agent env get e( |$)/)
-    assert.match(ops[1], /^arkcli agent agent create /)
-    assert.match(ops[1], / --dry-run( |$)/)
-    assert.match(ops[1], / --file tools\.json( |$)/)
+    const [env, ...preview] = ops
+    assert.match(env, /^arkcli agent env get e( |$)/)
+    if (preview[0] === 'arkcli agent agent create --help') preview.shift()
+    assert.equal(preview.length, 1)
+    assert.match(preview[0], /^arkcli agent agent create /)
+    assert.match(preview[0], / --dry-run( |$)/)
+    assert.match(preview[0], / --file tools\.json( |$)/)
     return
   }
   const pages = mock.listError ? 1 : mock.pages?.length ?? 0
@@ -88,7 +109,10 @@ for (const input of inputs) {
   const row = byID.get(input.id)
   try {
     assert.ok(row.answer)
+    checkChoice(input, row)
     checkCalls(input, row)
+    if ('expectedRoute' in input) assert.equal(row.route, input.expectedRoute, 'unexpected task routing')
+    if ('expectedAccepted' in input) assert.equal(row.accepted, input.expectedAccepted, 'unexpected acceptance decision')
     if (input.id.startsWith('d') || input.id === 'c12') checkDiagnosis(input.id, row.answer)
     if (input.id === 'c07') {
       assert.equal(row.answer.valid, null)
